@@ -1,0 +1,2 @@
+"""APEX API routes package."""
+from __future__ import annotations

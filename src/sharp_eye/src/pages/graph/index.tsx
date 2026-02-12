@@ -1,0 +1,113 @@
+import { useEffect, useMemo } from "react";
+import { useParams } from "react-router-dom";
+import { useCustom } from "@refinedev/core";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  MiniMap,
+  useNodesState,
+  useEdgesState,
+  type Node,
+  type Edge,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { GraphNode } from "./nodes/GraphNode";
+
+interface GraphData {
+  nodes: {
+    id: string;
+    label: string;
+    position: { x: number; y: number };
+    data: Record<string, unknown>;
+    type?: string;
+  }[];
+  edges: {
+    source: string;
+    target: string;
+    label?: string;
+  }[];
+  current_node?: string;
+}
+
+const nodeTypes = { graphNode: GraphNode };
+
+export const GraphPage: React.FC = () => {
+  const { runId } = useParams<{ runId: string }>();
+
+  const url = runId ? `/api/graph/${runId}` : "/api/graph";
+
+  const { data, isLoading } = useCustom<GraphData>({
+    url,
+    method: "get",
+    queryOptions: {
+      refetchInterval: runId ? 2000 : false,
+    },
+  });
+
+  const graphData = data?.data;
+
+  const initialNodes: Node[] = useMemo(() => {
+    if (!graphData?.nodes) return [];
+    return graphData.nodes.map((n) => ({
+      id: n.id,
+      type: "graphNode",
+      position: n.position,
+      data: {
+        label: n.label,
+        isCurrent: n.id === graphData.current_node,
+        ...n.data,
+      },
+    }));
+  }, [graphData]);
+
+  const initialEdges: Edge[] = useMemo(() => {
+    if (!graphData?.edges) return [];
+    return graphData.edges.map((e, i) => ({
+      id: `e-${i}`,
+      source: e.source,
+      target: e.target,
+      label: e.label ?? undefined,
+      animated: graphData.current_node
+        ? e.source === graphData.current_node
+        : false,
+      style: { stroke: "#555" },
+    }));
+  }, [graphData]);
+
+  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+
+  useEffect(() => {
+    setNodes(initialNodes);
+    setEdges(initialEdges);
+  }, [initialNodes, initialEdges, setNodes, setEdges]);
+
+  if (isLoading) {
+    return <div style={{ padding: 24 }}>Loading graph...</div>;
+  }
+
+  return (
+    <div style={{ height: "calc(100vh - 120px)", width: "100%" }}>
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        nodeTypes={nodeTypes}
+        fitView
+        fitViewOptions={{ padding: 0.3 }}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background />
+        <Controls />
+        <MiniMap
+          nodeColor={(node) =>
+            node.data?.isCurrent ? "#1677ff" : "#333"
+          }
+          style={{ background: "#1a1a1a" }}
+        />
+      </ReactFlow>
+    </div>
+  );
+};

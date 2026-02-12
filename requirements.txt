@@ -1,0 +1,21 @@
+# Orchestrator core
+langgraph>=0.4,<1.0
+langchain-core>=0.3,<1.0
+fastapi>=0.115,<1.0
+uvicorn>=0.34,<1.0
+pydantic>=2.0,<3.0
+httpx>=0.27,<1.0
+python-dotenv>=1.0,<2.0
+structlog>=24.0
+
+# Worker execution (OpenHands SDK)
+openhands-sdk>=1.0,<2.0
+openhands-aci>=0.3,<1.0
+
+# LLM abstraction & routing
+litellm>=1.50
+routellm>=0.2
+
+# RAG & embeddings
+qdrant-client>=1.12,<2.0
+sentence-transformers>=3.0,<4.0

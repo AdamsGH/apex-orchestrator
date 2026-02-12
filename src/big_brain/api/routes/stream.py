@@ -1,0 +1,152 @@
+"""APEX API: stream."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import AsyncGenerator
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from big_brain.api.models import StreamEvent
+from big_brain.graph.state import TaskStatus
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/stream", tags=["stream"])
+
+# Track last sent state per run to avoid duplicates
+_last_sent: dict[str, dict] = {}
+
+
+@router.get("/{run_id}")
+async def stream_task_events(run_id: str, request: Request) -> StreamingResponse:
+    """Stream task events via Server-Sent Events.
+    
+    Polls task state every 0.5 seconds and sends events when state changes.
+    Closes stream when task is done or failed.
+    
+    Args:
+        run_id: Unique task run identifier
+        request: FastAPI request object for accessing app state
+        
+    Returns:
+        StreamingResponse with text/event-stream content type
+        
+    Raises:
+        HTTPException: If task not found
+    """
+    if run_id not in request.app.state.runs:
+        logger.warning(f"Stream requested for non-existent task {run_id}")
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+    
+    async def event_generator() -> AsyncGenerator[str, None]:
+        """Generate SSE events from task state changes."""
+        logger.info(f"Starting event stream for task {run_id}")
+        
+        # Initialize last sent state
+        _last_sent[run_id] = {
+            "status": None,
+            "message_count": 0,
+            "result_count": 0,
+        }
+        
+        try:
+            while True:
+                # Get current state
+                if run_id not in request.app.state.runs:
+                    logger.warning(f"Task {run_id} disappeared from state")
+                    break
+                
+                state = request.app.state.runs[run_id]
+                current_status = state["status"]
+                current_message_count = len(state["messages"])
+                current_result_count = len(state["results"])
+                
+                last = _last_sent[run_id]
+                
+                # Send status change event
+                if current_status != last["status"]:
+                    event = StreamEvent(
+                        type="status_changed",
+                        data={
+                            "status": current_status.value,
+                            "timestamp": None,
+                        }
+                    )
+                    yield f"data: {json.dumps(event.model_dump())}\n\n"
+                    last["status"] = current_status
+                    logger.debug(f"Task {run_id} status changed to {current_status.value}")
+                
+                # Send new messages
+                if current_message_count > last["message_count"]:
+                    new_messages = state["messages"][last["message_count"]:]
+                    for msg in new_messages:
+                        event = StreamEvent(
+                            type="message",
+                            data={"message": msg}
+                        )
+                        yield f"data: {json.dumps(event.model_dump())}\n\n"
+                    last["message_count"] = current_message_count
+                    logger.debug(f"Task {run_id} sent {len(new_messages)} new messages")
+                
+                # Send new results
+                if current_result_count > last["result_count"]:
+                    new_result_ids = list(state["results"].keys())[last["result_count"]:]
+                    for result_id in new_result_ids:
+                        result = state["results"][result_id]
+                        event = StreamEvent(
+                            type="worker_completed",
+                            data={
+                                "subtask_id": result["subtask_id"],
+                                "success": result["success"],
+                                "changed_files": result["changed_files"],
+                                "error": result["error"],
+                            }
+                        )
+                        yield f"data: {json.dumps(event.model_dump())}\n\n"
+                    last["result_count"] = current_result_count
+                    logger.debug(f"Task {run_id} sent {len(new_result_ids)} new results")
+                
+                # Check if task is complete
+                if current_status in (TaskStatus.DONE, TaskStatus.FAILED):
+                    event = StreamEvent(
+                        type="task_completed",
+                        data={
+                            "status": current_status.value,
+                            "total_messages": current_message_count,
+                            "total_results": current_result_count,
+                        }
+                    )
+                    yield f"data: {json.dumps(event.model_dump())}\n\n"
+                    logger.info(f"Task {run_id} stream closed (status: {current_status.value})")
+                    break
+                
+                # Poll interval
+                await asyncio.sleep(0.5)
+        
+        except asyncio.CancelledError:
+            logger.info(f"Stream for task {run_id} cancelled")
+            raise
+        except Exception as e:
+            logger.error(f"Error in event stream for task {run_id}: {e}", exc_info=True)
+            event = StreamEvent(
+                type="error",
+                data={"error": str(e)}
+            )
+            yield f"data: {json.dumps(event.model_dump())}\n\n"
+        finally:
+            # Cleanup
+            if run_id in _last_sent:
+                del _last_sent[run_id]
+            logger.debug(f"Event stream for task {run_id} closed")
+    
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        }
+    )

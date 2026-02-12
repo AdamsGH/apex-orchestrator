@@ -1,0 +1,23 @@
+FROM node:20-alpine
+
+# Set working directory
+WORKDIR /app
+
+# Copy MCP server code and dependencies
+COPY src/quick_hands/package*.json /app/
+COPY src/quick_hands/tsconfig.json /app/
+COPY src/quick_hands/src /app/src
+
+# Install dependencies
+RUN npm install
+RUN npm run build
+
+# Expose port
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+    CMD wget -q -O- http://localhost:3000/health || exit 1
+
+# Run the server
+CMD ["npm", "run", "start"]

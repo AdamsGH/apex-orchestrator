@@ -1,0 +1,252 @@
+"""APEX Node: decompose — break task into subtasks."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+import litellm
+from pydantic import BaseModel, Field
+
+from big_brain.config import config
+from big_brain.graph.state import OrchestratorState, SubTask, SubTaskStatus, TaskStatus
+from big_brain.workers.routing import get_orchestrator_model, litellm_model
+
+
+logger = logging.getLogger(__name__)
+
+
+class SubTaskResponse(BaseModel):
+    """A single subtask from decomposition."""
+
+    id: int = Field(description="Unique subtask identifier")
+    description: str = Field(description="What this subtask should do")
+    files: list[str] = Field(default_factory=list, description="Files to modify")
+    read_files: list[str] = Field(default_factory=list, description="Files to read for context")
+    depends_on: list[int] = Field(default_factory=list, description="IDs of subtasks this depends on")
+    model: str = Field(default="haiku", description="Model to use: sonnet, haiku, cheap, large")
+
+    model_config = {"extra": "forbid"}
+
+
+class DecomposeResponse(BaseModel):
+    """Structured response from decomposition LLM call."""
+
+    subtasks: list[SubTaskResponse] = Field(
+        description="List of subtasks with id, description, files, read_files, depends_on, model"
+    )
+    waves: list[list[int]] = Field(
+        description="List of execution waves, each wave contains subtask IDs to run in parallel"
+    )
+
+    model_config = {"extra": "forbid"}
+
+
+async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
+    """Decompose task into subtasks using LLM.
+    
+    This node:
+    1. Reads the decompose.md prompt template
+    2. Formats it with task description and gathered context
+    3. Calls Claude Sonnet 4 via OpenRouter with structured output
+    4. Parses subtasks and execution waves
+    5. Converts to SubTask TypedDicts
+    6. Transitions to REVIEWING status
+    
+    Args:
+        state: Current orchestrator state with context already gathered
+        
+    Returns:
+        Partial state update with:
+        - subtasks: List of SubTask TypedDicts
+        - waves: List of execution waves
+        - status: TaskStatus.REVIEWING
+        - messages: Updated message log
+    """
+    logger.info("DECOMPOSE node started")
+    
+    try:
+        # Read decompose prompt
+        prompt_path = config.prompts_dir / "decompose.md"
+        
+        if not prompt_path.exists():
+            logger.warning(f"Decompose prompt not found at {prompt_path}, using default prompt")
+            prompt_template = _get_default_decompose_prompt()
+        else:
+            with open(prompt_path, "r", encoding="utf-8") as f:
+                prompt_template = f.read()
+        
+        logger.debug(f"Loaded decompose prompt from {prompt_path}")
+        
+        # Format prompt with context
+        context_str = _format_context(state["context"])
+        
+        prompt = prompt_template.format(
+            task_description=state["task_description"],
+            context=context_str
+        )
+        
+        logger.debug(f"Formatted prompt length: {len(prompt)} characters")
+        
+        # Call LLM via LiteLLM with JSON response format
+        if not config.models.api_key:
+            raise ValueError("OPENROUTER_API_KEY environment variable not set")
+
+        model = litellm_model(get_orchestrator_model())
+        logger.debug("Calling LiteLLM model: %s", model)
+
+        llm_response = await litellm.acompletion(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            api_key=config.models.api_key,
+            api_base=config.models.base_url,
+            temperature=0,
+            timeout=60,
+            response_format={"type": "json_object"},
+            drop_params=config.litellm.drop_params,
+        )
+
+        raw_content = llm_response.choices[0].message.content
+        # Strip ```json ... ``` wrapper if present
+        raw_content = re.sub(r'^```(?:json)?\s*', '', raw_content.strip())
+        raw_content = re.sub(r'\s*```$', '', raw_content.strip())
+        response = DecomposeResponse.model_validate_json(raw_content)
+
+        logger.info("LLM returned %d subtasks in %d waves", len(response.subtasks), len(response.waves))
+        
+        # Convert response subtasks to SubTask TypedDicts
+        subtasks: list[SubTask] = []
+
+        for st in response.subtasks:
+            subtask: SubTask = {
+                "id": st.id,
+                "description": st.description,
+                "files": st.files,
+                "read_files": st.read_files,
+                "depends_on": st.depends_on,
+                "model": st.model,
+                "status": SubTaskStatus.PENDING,
+                "result": None
+            }
+            subtasks.append(subtask)
+            logger.debug(f"Created subtask {subtask['id']}: {subtask['description'][:50]}...")
+        
+        message = f"Task decomposed into {len(subtasks)} subtasks across {len(response.waves)} waves"
+        logger.info(message)
+        
+        return {
+            "subtasks": subtasks,
+            "waves": response.waves,
+            "status": TaskStatus.REVIEWING,
+            "messages": [message]
+        }
+        
+    except Exception as e:
+        logger.error(f"DECOMPOSE node failed: {e}", exc_info=True)
+        error_message = f"Decomposition failed: {str(e)}"
+        
+        return {
+            "subtasks": [],
+            "waves": [],
+            "status": TaskStatus.FAILED,
+            "messages": [error_message]
+        }
+
+
+def _format_context(context: dict[str, Any]) -> str:
+    """Format context data into a readable string for the prompt.
+    
+    Args:
+        context: ContextData dictionary
+        
+    Returns:
+        Formatted context string
+    """
+    lines = []
+    
+    # Add relevant code files
+    if context.get("relevant_code"):
+        lines.append("## Relevant Code Files")
+        for file_path, content in context["relevant_code"].items():
+            lines.append(f"\n### {file_path}")
+            lines.append(content[:500])  # Truncate to first 500 chars
+            if len(content) > 500:
+                lines.append("... (truncated)")
+    
+    # Add database models
+    if context.get("db_models"):
+        lines.append("\n## Database Models")
+        lines.extend(f"- {model}" for model in context["db_models"])
+    
+    # Add Pydantic schemas
+    if context.get("pydantic_schemas"):
+        lines.append("\n## Pydantic Schemas")
+        lines.extend(f"- {schema}" for schema in context["pydantic_schemas"])
+    
+    # Add API endpoints
+    if context.get("api_endpoints"):
+        lines.append("\n## API Endpoints")
+        lines.extend(f"- {endpoint}" for endpoint in context["api_endpoints"])
+    
+    # Add React components
+    if context.get("react_components"):
+        lines.append("\n## React Components")
+        lines.extend(f"- {component}" for component in context["react_components"])
+    
+    return "\n".join(lines) if lines else "No context available"
+
+
+def _get_default_decompose_prompt() -> str:
+    """Get default decompose prompt if file not found.
+    
+    Returns:
+        Default prompt template
+    """
+    return """# Decompose Task
+
+You are an expert software architect. Break down the following task into subtasks.
+
+## Task
+{task_description}
+
+## Project Context
+{context}
+
+## Output Format
+Return JSON with:
+- subtasks: array of objects with id, description, files, read_files, depends_on, model
+- waves: array of arrays, each inner array contains subtask IDs to run in parallel
+
+Example:
+{{
+  "subtasks": [
+    {{
+      "id": 1,
+      "description": "Add field to SQLAlchemy model",
+      "files": ["src/database/models.py"],
+      "read_files": ["src/database/base.py"],
+      "depends_on": [],
+      "model": "sonnet"
+    }},
+    {{
+      "id": 2,
+      "description": "Create Alembic migration",
+      "files": ["migrations/versions/"],
+      "read_files": ["src/database/models.py"],
+      "depends_on": [1],
+      "model": "haiku"
+    }}
+  ],
+  "waves": [[1], [2]]
+}}
+
+Guidelines:
+- Each subtask should be focused and independent
+- Use "sonnet" model for complex tasks, "haiku" for simple ones
+- Group independent subtasks into the same wave for parallel execution
+- Ensure dependencies are correct (depends_on references earlier subtask IDs)
+- Include all necessary files for each subtask
+"""
