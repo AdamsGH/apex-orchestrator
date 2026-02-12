@@ -222,11 +222,18 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
         message = f"Task decomposed into {len(subtasks)} subtasks across {len(response.waves)} waves (tokens={metrics['total_tokens']}, cost=${metrics['total_cost']:.4f})"
         logger.info(message)
 
+        # Determine status based on require_review flag
+        require_review = state.get("require_review", True)
+        next_status = TaskStatus.REVIEWING if require_review else TaskStatus.EXECUTING
+
+        if not require_review:
+            logger.info("Review mode disabled, proceeding directly to execution")
+
         return {
             "subtasks": subtasks,
             "waves": response.waves,
             "phase_metrics": {"decompose": phase_metric},
-            "status": TaskStatus.REVIEWING,
+            "status": next_status,
             "messages": [message]
         }
         

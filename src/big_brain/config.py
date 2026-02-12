@@ -159,6 +159,11 @@ class ApexConfig(BaseModel):
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     decompose: DecomposeConfig = Field(default_factory=DecomposeConfig)
 
+    enable_review_mode: bool = Field(
+        default_factory=lambda: os.getenv("ENABLE_REVIEW_MODE", "true").lower() == "true",
+        description="Enable review mode (pause after decompose for approval). Can be overridden per task.",
+    )
+
     qdrant_url: str = Field(
         default_factory=lambda: os.getenv("QDRANT_URL", "http://localhost:6333"),
     )

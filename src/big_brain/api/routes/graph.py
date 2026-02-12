@@ -196,7 +196,22 @@ async def get_graph_with_run(run_id: str, request: Request):
         return GraphResponse(
             nodes=enriched_nodes,
             edges=edges,
-            current_node=current
+            current_node=current,
+            status=state["status"].value,  # For ReviewPanel
+            subtasks=[
+                {
+                    "id": st["id"],
+                    "description": st["description"],
+                    "files": st["files"],
+                    "read_files": st["read_files"],
+                    "depends_on": st["depends_on"],
+                    "model": st["model"],
+                    "status": st["status"],
+                    "result": st.get("result"),
+                }
+                for st in state.get("subtasks", [])
+            ],  # For ReviewPanel
+            waves=state.get("waves", []),  # For ReviewPanel
         )
     except HTTPException:
         raise

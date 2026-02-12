@@ -171,6 +171,7 @@ class OrchestratorState(TypedDict):
         retry_count: Number of retries attempted (accumulates)
         status: Current status of the orchestration
         messages: Log messages (accumulates)
+        require_review: Whether to pause after decompose for manual approval
     """
 
     task_description: str
@@ -183,17 +184,19 @@ class OrchestratorState(TypedDict):
     retry_count: Annotated[int, operator.add]
     status: TaskStatus
     messages: Annotated[list[str], operator.add]
+    require_review: bool
 
 
-def create_initial_state(task: str) -> OrchestratorState:
+def create_initial_state(task: str, require_review: bool = True) -> OrchestratorState:
     """Create initial orchestrator state for a new task.
-    
+
     Args:
         task: Task description from user
-        
+        require_review: Whether to pause after decompose for manual approval
+
     Returns:
         Initial OrchestratorState with all fields set to defaults
-        
+
     Example:
         >>> state = create_initial_state("Добавь поле description к модели Tag")
         >>> print(state["task_description"])
@@ -218,5 +221,6 @@ def create_initial_state(task: str) -> OrchestratorState:
         validation_errors=[],
         retry_count=0,
         status=TaskStatus.ANALYZING,
-        messages=[f"Task started: {task}"]
+        messages=[f"Task started: {task}"],
+        require_review=require_review
     )

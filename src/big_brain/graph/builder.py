@@ -67,7 +67,7 @@ def build_graph(checkpointer=None, *, dry_run: bool = False) -> StateGraph:
     logger.debug(f"Added 'validate' node: {validate_node.__name__}")
     graph.add_node("commit", commit_node)
     logger.debug(f"Added 'commit' node: {commit_node.__name__}")
-    
+
     logger.debug("Added 6 nodes to graph")
     
     # Add edges — with failure short-circuits
@@ -83,10 +83,10 @@ def build_graph(checkpointer=None, *, dry_run: bool = False) -> StateGraph:
     
     graph.add_conditional_edges(
         "decompose",
-        _route_after_node,
-        {"continue": "execute", "fail": END},
+        _route_after_decompose,
+        {"execute": "execute", "wait": END, "fail": END},
     )
-    logger.debug("Added conditional edges from decompose: continue→execute, fail→END")
+    logger.debug("Added conditional edges from decompose: execute→execute, wait→END, fail→END")
 
     # execute_node updates state, then route_after_execute dispatches Send to workers
     graph.add_conditional_edges("execute", route_after_execute, ["worker", "validate"])
@@ -122,11 +122,12 @@ def build_graph(checkpointer=None, *, dry_run: bool = False) -> StateGraph:
         logger.debug(f"Using provided checkpointer: {type(checkpointer).__name__}")
         compile_kwargs: dict = {"checkpointer": checkpointer}
 
+    # Review mode is now controlled via conditional routing (_route_after_decompose)
+    # No interrupt_after needed - tasks with require_review=True will route to END (wait state)
+    # /approve endpoint will update status and call graph.ainvoke(None, config) to continue
+
     if dry_run:
-        compile_kwargs["interrupt_after"] = ["decompose"]
-        logger.debug(f"Setting interrupt_after: {compile_kwargs['interrupt_after']} for dry-run mode")
-    else:
-        logger.debug("No interrupt points set (full execution mode)")
+        logger.debug("Dry-run mode enabled (interrupts not needed for testing)")
 
     logger.debug(f"Compiling graph with parameters: {compile_kwargs}")
     compiled_graph = graph.compile(**compile_kwargs)
@@ -142,6 +143,24 @@ def _route_after_node(state: OrchestratorState) -> Literal["continue", "fail"]:
     if state.get("status") == TaskStatus.FAILED:
         return "fail"
     return "continue"
+
+
+def _route_after_decompose(state: OrchestratorState) -> Literal["execute", "wait", "fail"]:
+    """Route after decompose: REVIEWING→wait, EXECUTING→execute, FAILED→fail."""
+    status = state.get("status")
+    if status == TaskStatus.FAILED:
+        return "fail"
+    elif status == TaskStatus.REVIEWING:
+        # Wait for manual approval via /approve endpoint
+        logger.info("Task waiting for review approval")
+        return "wait"
+    elif status == TaskStatus.EXECUTING:
+        # Auto-approved or review disabled, proceed directly
+        logger.info("Task proceeding to execution (review disabled or auto-approved)")
+        return "execute"
+    else:
+        logger.warning(f"Unexpected status after decompose: {status}, defaulting to wait")
+        return "wait"
 
 
 def _route_after_validate(state: OrchestratorState) -> Literal["commit", "retry", "fail"]:

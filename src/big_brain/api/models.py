@@ -121,11 +121,18 @@ class GraphResponse(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
     current_node: Optional[str] = None
+    status: Optional[str] = None  # For ReviewPanel
+    subtasks: Optional[list[SubTaskResponse]] = None  # For ReviewPanel
+    waves: Optional[list[list[int]]] = None  # For ReviewPanel
 
 
 class TaskCreate(BaseModel):
     """Request model for creating a new task."""
     description: str = Field(..., min_length=1, description="Task description in natural language")
+    require_review: Optional[bool] = Field(
+        None,
+        description="Override global review mode for this task. True=always review, False=auto-approve, None=use global config"
+    )
 
 
 class TaskResponse(BaseModel):
@@ -147,3 +154,34 @@ class StreamEvent(BaseModel):
     """SSE event payload."""
     type: str = Field(..., description="Event type: status_changed, message, worker_completed, task_completed, error")
     data: dict[str, Any] = Field(default_factory=dict)
+
+
+# Review/Edit Models
+
+class SubTaskUpdateRequest(BaseModel):
+    """Request to update a single subtask during review."""
+    description: Optional[str] = Field(None, max_length=5000, description="Updated task description")
+    files: Optional[list[str]] = Field(None, description="Updated list of files to modify")
+    read_files: Optional[list[str]] = Field(None, description="Updated list of files to read for context")
+    depends_on: Optional[list[int]] = Field(None, description="Updated list of dependency subtask IDs")
+    model: Optional[str] = Field(None, pattern="^(sonnet|haiku|cheap|large)$", description="LLM model to use")
+
+
+class SubTaskCreateRequest(BaseModel):
+    """Request to create a new subtask during review."""
+    description: str = Field(..., min_length=1, max_length=5000, description="Task description")
+    files: list[str] = Field(default_factory=list, description="Files to modify")
+    read_files: list[str] = Field(default_factory=list, description="Files to read for context")
+    depends_on: list[int] = Field(default_factory=list, description="Dependency subtask IDs")
+    model: str = Field(default="haiku", pattern="^(sonnet|haiku|cheap|large)$", description="LLM model to use")
+
+
+class WavesUpdateRequest(BaseModel):
+    """Request to update wave assignments during review."""
+    waves: list[list[int]] = Field(..., description="New wave structure - list of waves, each containing subtask IDs")
+
+
+class ReviewDecisionRequest(BaseModel):
+    """Request to approve or reject decomposition plan."""
+    approved: bool = Field(..., description="True to approve and continue execution, False to reject")
+    reason: Optional[str] = Field(None, max_length=1000, description="Optional reason for rejection or modifications")

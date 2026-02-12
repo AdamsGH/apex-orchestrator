@@ -16,6 +16,7 @@ import "@xyflow/react/dist/style.css";
 import "./graph.css";
 import { GraphNode } from "./nodes/GraphNode";
 import { GraphControls } from "./GraphControls";
+import { ReviewPanel } from "./editor/ReviewPanel";
 
 interface GraphData {
   nodes: {
@@ -31,6 +32,9 @@ interface GraphData {
     label?: string;
   }[];
   current_node?: string;
+  status?: string;
+  subtasks?: any[];
+  waves?: number[][];
 }
 
 const nodeTypes = { graphNode: GraphNode };
@@ -126,6 +130,14 @@ const GraphContent: React.FC = () => {
           runId={runId}
           currentNode={graphData?.current_node}
         />
+        {runId && graphData?.status && graphData?.subtasks && graphData?.waves && (
+          <ReviewPanel
+            runId={runId}
+            status={graphData.status}
+            subtasks={graphData.subtasks}
+            waves={graphData.waves}
+          />
+        )}
       </ReactFlow>
     </div>
   );

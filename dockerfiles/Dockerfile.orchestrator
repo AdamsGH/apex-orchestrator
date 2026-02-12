@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 WORKDIR /app
 
 COPY apex/src/big_brain /app/big_brain
+COPY apex/tests /app/tests
 COPY src /app/src
 
 ENV PYTHONPATH=/app

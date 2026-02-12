@@ -7,8 +7,22 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 
-from big_brain.api.models import TaskCreate, TaskResponse, RunSummaryResponse
-from big_brain.graph.state import TaskStatus, create_initial_state
+from big_brain.api.models import (
+    TaskCreate,
+    TaskResponse,
+    RunSummaryResponse,
+    SubTaskUpdateRequest,
+    SubTaskCreateRequest,
+    WavesUpdateRequest,
+    ReviewDecisionRequest,
+    SubTaskResponse,
+)
+from big_brain.graph.state import TaskStatus, SubTaskStatus, SubTask, create_initial_state
+from big_brain.graph.validation import (
+    validate_dependency_graph,
+    validate_wave_ordering,
+    validate_file_paths,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +96,12 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
     
     # Create run_id and initial state
     run_id = str(uuid4())
-    initial_state = create_initial_state(task_create.description)
+
+    # Determine review mode: task override > global config
+    from big_brain.config import config
+    require_review = task_create.require_review if task_create.require_review is not None else config.enable_review_mode
+
+    initial_state = create_initial_state(task_create.description, require_review=require_review)
 
     # Start graph execution in background
     async def run_graph() -> None:
@@ -241,3 +260,521 @@ async def cancel_task(run_id: str, request: Request) -> dict:
         "run_id": run_id,
         "status": "cancelled"
     }
+
+
+# Review/Edit Endpoints
+
+@router.put("/{run_id}/subtasks/{subtask_id}", response_model=SubTaskResponse)
+async def update_subtask(
+    run_id: str,
+    subtask_id: int,
+    updates: SubTaskUpdateRequest,
+    request: Request,
+) -> SubTaskResponse:
+    """Update a single subtask's properties during review phase.
+
+    Args:
+        run_id: Unique task run identifier
+        subtask_id: ID of subtask to update
+        updates: Fields to update (only non-None fields will be updated)
+        request: FastAPI request object
+
+    Returns:
+        Updated subtask
+
+    Raises:
+        HTTPException: If task not found, not in REVIEWING status, or validation fails
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+    state = snapshot.values
+
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot edit subtask: task is {state['status']}, must be {TaskStatus.REVIEWING}"
+        )
+
+    # Find subtask
+    subtasks = state["subtasks"]
+    subtask_idx = next((i for i, st in enumerate(subtasks) if st["id"] == subtask_id), None)
+
+    if subtask_idx is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Subtask {subtask_id} not found in task {run_id}"
+        )
+
+    # Apply updates (only non-None fields)
+    updated_subtask = subtasks[subtask_idx].copy()
+    update_dict = updates.model_dump(exclude_none=True)
+
+    for key, value in update_dict.items():
+        updated_subtask[key] = value
+
+    # Validate file paths if files were updated
+    if "files" in update_dict:
+        from pathlib import Path
+        workspace = Path("/home/adams/projects/memes-bot")  # TODO: Get from config
+        is_valid, errors = validate_file_paths(updated_subtask["files"], workspace)
+        if not is_valid:
+            raise HTTPException(status_code=400, detail=f"Invalid file paths: {'; '.join(errors)}")
+
+    # Update subtasks list
+    new_subtasks = subtasks.copy()
+    new_subtasks[subtask_idx] = updated_subtask
+
+    # Validate dependency graph
+    is_valid, errors = validate_dependency_graph(new_subtasks)
+    if not is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Dependency validation failed: {'; '.join(errors)}"
+        )
+
+    # Update state
+    state_update = state.copy()
+    state_update["subtasks"] = new_subtasks
+    state_update["messages"].append(f"User updated subtask {subtask_id}")
+
+    await request.app.state.graph.aupdate_state(config, state_update)
+
+    logger.info(f"Updated subtask {subtask_id} in task {run_id}")
+
+    # Return updated subtask
+    return SubTaskResponse(**{k: v for k, v in updated_subtask.items() if k != "validation_feedback"})
+
+
+@router.post("/{run_id}/subtasks", response_model=SubTaskResponse)
+async def create_subtask(
+    run_id: str,
+    new_subtask: SubTaskCreateRequest,
+    request: Request,
+) -> SubTaskResponse:
+    """Create a new subtask during review phase.
+
+    Args:
+        run_id: Unique task run identifier
+        new_subtask: Subtask data
+        request: FastAPI request object
+
+    Returns:
+        Created subtask with assigned ID
+
+    Raises:
+        HTTPException: If task not found, not in REVIEWING status, or validation fails
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+    state = snapshot.values
+
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot create subtask: task is {state['status']}, must be {TaskStatus.REVIEWING}"
+        )
+
+    subtasks = state["subtasks"]
+
+    # Validate limit
+    if len(subtasks) >= 200:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot create more than 200 subtasks"
+        )
+
+    # Assign next ID
+    next_id = max((st["id"] for st in subtasks), default=0) + 1
+
+    # Validate file paths
+    from pathlib import Path
+    workspace = Path("/home/adams/projects/memes-bot")  # TODO: Get from config
+    is_valid, errors = validate_file_paths(new_subtask.files, workspace)
+    if not is_valid:
+        raise HTTPException(status_code=400, detail=f"Invalid file paths: {'; '.join(errors)}")
+
+    # Create subtask
+    created_subtask: SubTask = {
+        "id": next_id,
+        "description": new_subtask.description,
+        "files": new_subtask.files,
+        "read_files": new_subtask.read_files,
+        "depends_on": new_subtask.depends_on,
+        "model": new_subtask.model,
+        "status": SubTaskStatus.PENDING,
+        "result": None,
+        "validation_feedback": None,
+    }
+
+    # Add to subtasks
+    new_subtasks = subtasks + [created_subtask]
+
+    # Validate dependency graph
+    is_valid, errors = validate_dependency_graph(new_subtasks)
+    if not is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Dependency validation failed: {'; '.join(errors)}"
+        )
+
+    # Recalculate waves (add to appropriate wave based on dependencies)
+    waves = state["waves"]
+    new_waves = _recalculate_waves_for_new_subtask(waves, created_subtask, new_subtasks)
+
+    # Update state
+    state_update = state.copy()
+    state_update["subtasks"] = new_subtasks
+    state_update["waves"] = new_waves
+    state_update["messages"].append(f"User created subtask {next_id}")
+
+    await request.app.state.graph.aupdate_state(config, state_update)
+
+    logger.info(f"Created subtask {next_id} in task {run_id}")
+
+    return SubTaskResponse(**{k: v for k, v in created_subtask.items() if k != "validation_feedback"})
+
+
+@router.delete("/{run_id}/subtasks/{subtask_id}")
+async def delete_subtask(
+    run_id: str,
+    subtask_id: int,
+    request: Request,
+) -> dict:
+    """Delete a subtask during review phase.
+
+    Args:
+        run_id: Unique task run identifier
+        subtask_id: ID of subtask to delete
+        request: FastAPI request object
+
+    Returns:
+        Confirmation message
+
+    Raises:
+        HTTPException: If task not found, not in REVIEWING status, or subtask has dependents
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+    state = snapshot.values
+
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete subtask: task is {state['status']}, must be {TaskStatus.REVIEWING}"
+        )
+
+    subtasks = state["subtasks"]
+
+    # Find subtask
+    subtask_idx = next((i for i, st in enumerate(subtasks) if st["id"] == subtask_id), None)
+
+    if subtask_idx is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Subtask {subtask_id} not found in task {run_id}"
+        )
+
+    # Check for dependents
+    dependents = [st["id"] for st in subtasks if subtask_id in st["depends_on"]]
+
+    if dependents:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot delete subtask {subtask_id}: {len(dependents)} subtask(s) depend on it: {dependents}"
+        )
+
+    # Remove subtask
+    new_subtasks = [st for st in subtasks if st["id"] != subtask_id]
+
+    # Recalculate waves (remove from waves)
+    waves = state["waves"]
+    new_waves = [[st_id for st_id in wave if st_id != subtask_id] for wave in waves]
+    # Remove empty waves
+    new_waves = [wave for wave in new_waves if wave]
+
+    # Update state
+    state_update = state.copy()
+    state_update["subtasks"] = new_subtasks
+    state_update["waves"] = new_waves
+    state_update["messages"].append(f"User deleted subtask {subtask_id}")
+
+    await request.app.state.graph.aupdate_state(config, state_update)
+
+    logger.info(f"Deleted subtask {subtask_id} from task {run_id}")
+
+    return {
+        "message": f"Subtask {subtask_id} deleted successfully",
+        "run_id": run_id,
+        "subtask_id": subtask_id
+    }
+
+
+@router.put("/{run_id}/waves", response_model=TaskResponse)
+async def update_waves(
+    run_id: str,
+    waves_update: WavesUpdateRequest,
+    request: Request,
+) -> TaskResponse:
+    """Reorganize subtasks into different waves during review phase.
+
+    Args:
+        run_id: Unique task run identifier
+        waves_update: New wave structure
+        request: FastAPI request object
+
+    Returns:
+        Updated task response
+
+    Raises:
+        HTTPException: If task not found, not in REVIEWING status, or validation fails
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+    state = snapshot.values
+
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot update waves: task is {state['status']}, must be {TaskStatus.REVIEWING}"
+        )
+
+    subtasks = state["subtasks"]
+    new_waves = waves_update.waves
+
+    # Validate wave structure
+    is_valid, errors = validate_wave_ordering(new_waves, subtasks)
+    if not is_valid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Wave validation failed: {'; '.join(errors)}"
+        )
+
+    # Update state
+    state_update = state.copy()
+    state_update["waves"] = new_waves
+    state_update["messages"].append(f"User reorganized waves ({len(new_waves)} waves)")
+
+    await request.app.state.graph.aupdate_state(config, state_update)
+
+    logger.info(f"Updated waves for task {run_id}: {len(new_waves)} waves")
+
+    return TaskResponse(
+        run_id=run_id,
+        task_description=state_update["task_description"],
+        context=state_update["context"],
+        subtasks=state_update["subtasks"],
+        waves=state_update["waves"],
+        results=state_update["results"],
+        phase_metrics=state_update["phase_metrics"],
+        validation_errors=state_update["validation_errors"],
+        retry_count=state_update["retry_count"],
+        status=state_update["status"],
+        messages=state_update["messages"],
+    )
+
+
+@router.post("/{run_id}/approve", response_model=TaskResponse)
+async def approve_plan(
+    run_id: str,
+    decision: ReviewDecisionRequest,
+    request: Request,
+) -> TaskResponse:
+    """Approve or reject decomposition plan and continue/stop execution.
+
+    If approved=True:
+        - Transitions status: REVIEWING → EXECUTING
+        - Resumes graph execution (calls graph.ainvoke)
+
+    If approved=False:
+        - Transitions status: REVIEWING → FAILED
+        - Logs rejection reason
+
+    Args:
+        run_id: Unique task run identifier
+        decision: Approval decision
+        request: FastAPI request object
+
+    Returns:
+        Updated task response
+
+    Raises:
+        HTTPException: If task not found or not in REVIEWING status
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+    state = snapshot.values
+
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot approve/reject: task is {state['status']}, must be {TaskStatus.REVIEWING}"
+        )
+
+    if decision.approved:
+        # Approve and continue execution
+        state_update = state.copy()
+        state_update["status"] = TaskStatus.EXECUTING
+        state_update["messages"].append(
+            f"✅ User approved decomposition plan. {decision.reason or 'No notes provided.'}"
+        )
+
+        await request.app.state.graph.aupdate_state(config, state_update)
+
+        logger.info(f"Plan approved for task {run_id}, resuming execution")
+
+        # Resume graph execution from current state
+        # Graph will continue from execute node
+        try:
+            result = await request.app.state.graph.ainvoke(None, config)
+            logger.info(f"Graph resumed for task {run_id}, final status: {result.get('status')}")
+
+            # Get final state after resume
+            final_snapshot = await request.app.state.graph.aget_state(config)
+            final_state = final_snapshot.values
+
+            return TaskResponse(
+                run_id=run_id,
+                task_description=final_state["task_description"],
+                context=final_state["context"],
+                subtasks=final_state["subtasks"],
+                waves=final_state["waves"],
+                results=final_state["results"],
+                phase_metrics=final_state["phase_metrics"],
+                validation_errors=final_state["validation_errors"],
+                retry_count=final_state["retry_count"],
+                status=final_state["status"],
+                messages=final_state["messages"],
+            )
+        except Exception as e:
+            logger.error(f"Failed to resume graph for task {run_id}: {e}", exc_info=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to resume execution: {str(e)}"
+            )
+
+    else:
+        # Reject and mark as failed
+        state_update = state.copy()
+        state_update["status"] = TaskStatus.FAILED
+        state_update["messages"].append(
+            f"❌ User rejected decomposition plan. Reason: {decision.reason or 'No reason provided'}"
+        )
+
+        await request.app.state.graph.aupdate_state(config, state_update)
+
+        logger.info(f"Plan rejected for task {run_id}: {decision.reason}")
+
+        return TaskResponse(
+            run_id=run_id,
+            task_description=state_update["task_description"],
+            context=state_update["context"],
+            subtasks=state_update["subtasks"],
+            waves=state_update["waves"],
+            results=state_update["results"],
+            phase_metrics=state_update["phase_metrics"],
+            validation_errors=state_update["validation_errors"],
+            retry_count=state_update["retry_count"],
+            status=state_update["status"],
+            messages=state_update["messages"],
+        )
+
+
+def _recalculate_waves_for_new_subtask(
+    current_waves: list[list[int]],
+    new_subtask: SubTask,
+    all_subtasks: list[SubTask],
+) -> list[list[int]]:
+    """Calculate which wave the new subtask should be added to.
+
+    Places subtask in the earliest wave where all dependencies are satisfied.
+
+    Args:
+        current_waves: Current wave structure
+        new_subtask: Newly created subtask
+        all_subtasks: All subtasks including the new one
+
+    Returns:
+        Updated waves with new subtask added
+    """
+    new_id = new_subtask["id"]
+    depends_on = new_subtask["depends_on"]
+
+    if not depends_on:
+        # No dependencies - add to first wave
+        if current_waves:
+            return [[*current_waves[0], new_id]] + current_waves[1:]
+        else:
+            return [[new_id]]
+
+    # Find wave index for each dependency
+    dep_waves = []
+    for dep_id in depends_on:
+        for wave_idx, wave in enumerate(current_waves):
+            if dep_id in wave:
+                dep_waves.append(wave_idx)
+                break
+
+    if not dep_waves:
+        # Dependencies not in waves yet (shouldn't happen) - add to last wave
+        if current_waves:
+            return current_waves[:-1] + [[*current_waves[-1], new_id]]
+        else:
+            return [[new_id]]
+
+    # Place in wave after latest dependency
+    target_wave_idx = max(dep_waves) + 1
+
+    # Extend waves if necessary
+    while len(current_waves) <= target_wave_idx:
+        current_waves.append([])
+
+    # Add to target wave
+    new_waves = current_waves.copy()
+    new_waves[target_wave_idx] = [*new_waves[target_wave_idx], new_id]
+
+    return new_waves
