@@ -1,9 +1,12 @@
 """APEX API: graph."""
 from __future__ import annotations
 
+import logging
 from fastapi import APIRouter, HTTPException, Request
 from big_brain.api.models import GraphResponse, GraphNode, GraphEdge
 from big_brain.graph.state import TaskStatus
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/graph", tags=["graph"])
 
@@ -67,6 +70,16 @@ STATUS_TO_NODE = {
     TaskStatus.FAILED: "committing",  # Terminal state
 }
 
+# Mapping from node ID to phase_metrics key
+NODE_TO_PHASE = {
+    "analyzing": "analyze",
+    "decomposing": "decompose",
+    "reviewing": "review",
+    "executing": "execute",
+    "validating": "validate",
+    "committing": "commit",
+}
+
 
 @router.get("", response_model=GraphResponse)
 async def get_graph():
@@ -84,7 +97,11 @@ async def get_graph():
 
 @router.get("/{run_id}", response_model=GraphResponse)
 async def get_graph_with_run(run_id: str, request: Request):
-    """Get orchestrator graph with current node highlighted for a specific run."""
+    """Get orchestrator graph with current node highlighted for a specific run.
+
+    Enhances nodes with execution metrics (cost, duration, tokens) from phase_metrics.
+    Adds worker nodes when in executing phase to show parallel execution.
+    """
     if run_id not in request.app.state.runs:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
@@ -97,7 +114,75 @@ async def get_graph_with_run(run_id: str, request: Request):
 
         state = snapshot.values
         current = STATUS_TO_NODE.get(state["status"])
-        return GraphResponse(nodes=GRAPH_NODES, edges=GRAPH_EDGES, current_node=current)
+
+        # Enrich nodes with phase_metrics
+        enriched_nodes = []
+        phase_metrics = state.get("phase_metrics", {})
+
+        for node in GRAPH_NODES:
+            node_dict = node.model_dump()
+
+            # Map node ID to phase_metrics key (e.g., "decomposing" -> "decompose")
+            phase_key = NODE_TO_PHASE.get(node.id)
+
+            # Add metrics if available for this phase
+            if phase_key and phase_key in phase_metrics:
+                metrics = phase_metrics[phase_key]
+                node_dict["data"]["metrics"] = {
+                    "cost": metrics.get("cost", 0),
+                    "tokens": metrics.get("tokens_used", 0),
+                    "duration": metrics.get("duration", 0),
+                    "model": metrics.get("model", ""),
+                }
+
+            enriched_nodes.append(GraphNode(**node_dict))
+
+        # Add worker nodes if in executing phase
+        edges = list(GRAPH_EDGES)
+        if state.get("results"):
+            results = state["results"]
+            subtasks = state.get("subtasks", [])
+            worker_y_start = 100
+            worker_x = 600  # Same X as executing node
+
+            for idx, (worker_id, result) in enumerate(results.items()):
+                # Get subtask description from subtasks list
+                subtask_id = result.get("subtask_id")
+                subtask_desc = ""
+                if subtask_id and subtasks:
+                    for st in subtasks:
+                        if st.get("id") == subtask_id:
+                            subtask_desc = st.get("description", "")
+                            break
+
+                worker_node = GraphNode(
+                    id=f"worker-{worker_id}",
+                    label=f"Worker {worker_id}",
+                    position={"x": worker_x, "y": worker_y_start + (idx * 80)},
+                    data={
+                        "status": "success" if result.get("success") else "failed",
+                        "type": "worker",
+                        "metrics": {
+                            "cost": result.get("cost", 0),
+                            "duration": result.get("duration", 0),
+                        },
+                        "subtask": subtask_desc,
+                    }
+                )
+                enriched_nodes.append(worker_node)
+
+                # Connect executing -> worker
+                edges.append(GraphEdge(
+                    source="executing",
+                    target=f"worker-{worker_id}",
+                    label=""
+                ))
+
+        return GraphResponse(
+            nodes=enriched_nodes,
+            edges=edges,
+            current_node=current
+        )
     except HTTPException:
         raise
     except Exception as e:

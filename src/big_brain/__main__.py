@@ -69,7 +69,7 @@ Examples:
         logging.getLogger().setLevel(logging.DEBUG)
         logger.debug("Verbose logging enabled")
     
-    logger.info(f"Starting APEX Orchestrator")
+    logger.info("Starting APEX Orchestrator")
     logger.info(f"Task: {args.task}")
     
     if args.dry_run:

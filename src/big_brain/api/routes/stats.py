@@ -26,14 +26,14 @@ async def get_stats(request: Request):
             - total_runs: Total number of runs processed
             - successful: Count of runs with TaskStatus.DONE
             - failed: Count of runs with TaskStatus.FAILED
-            - total_cost: Sum of all execution costs (from WorkerResult.cost)
+            - total_cost: Sum of all execution costs (from phase_metrics + WorkerResult.cost)
             - avg_duration: Average execution duration across all runs (seconds)
-    
+
     Notes:
         - Skips runs that cannot be loaded (e.g., corrupted state)
         - Only includes runs with valid state snapshots
         - Averages are calculated only from runs with duration data
-        - Costs are summed from all WorkerResult.cost values
+        - Costs are summed from all WorkerResult.cost values AND phase_metrics (decompose, validate)
     
     Example:
         {
@@ -67,9 +67,16 @@ async def get_stats(request: Request):
             elif state["status"] == TaskStatus.FAILED:
                 failed += 1
 
+            # Sum worker costs and durations
             for result in state.get("results", {}).values():
                 total_cost += result.get("cost", 0)
                 all_durations.append(result.get("duration", 0))
+
+            # Sum phase_metrics costs (decompose, validate)
+            phase_metrics = state.get("phase_metrics", {})
+            for phase_name, metrics in phase_metrics.items():
+                if isinstance(metrics, dict):
+                    total_cost += metrics.get("cost", 0)
         except Exception:
             # Skip runs that can't be loaded
             continue

@@ -25,7 +25,16 @@ async def list_runs(request: Request):
 
             state = snapshot.values
             results = state.get("results", {})
+
+            # Sum worker costs
             total_cost = sum(r.get("cost", 0) for r in results.values())
+
+            # Add phase_metrics costs (decompose, validate)
+            phase_metrics = state.get("phase_metrics", {})
+            for phase_name, metrics in phase_metrics.items():
+                if isinstance(metrics, dict):
+                    total_cost += metrics.get("cost", 0)
+
             durations = [r.get("duration", 0) for r in results.values()]
             avg_duration = sum(durations) / len(durations) if durations else 0.0
 

@@ -98,16 +98,17 @@ async def validate_node(state: OrchestratorState) -> dict:
     py_files = [f for f in changed_files if f.endswith(".py")]
     for py_file in py_files:
         try:
+            full_py_path = str(Path(config.workspace_root) / py_file)
             result = await asyncio.create_subprocess_exec(
                 "python",
                 "-m",
                 "py_compile",
-                py_file,
+                full_py_path,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             stdout, stderr = await result.communicate()
-            
+
             if result.returncode != 0:
                 error_msg = f"Syntax error in {py_file}: {stderr.decode()}"
                 validation_errors.append(error_msg)

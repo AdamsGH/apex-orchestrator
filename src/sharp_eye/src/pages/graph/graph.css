@@ -1,0 +1,33 @@
+/* ReactFlow Controls styling for dark theme */
+.react-flow__controls {
+  background: rgba(26, 26, 26, 0.95) !important;
+  border: 1px solid #333 !important;
+  border-radius: 4px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4) !important;
+}
+
+.react-flow__controls-button {
+  background: #1a1a1a !important;
+  border-bottom: 1px solid #333 !important;
+  color: #fff !important;
+  transition: background 0.2s ease !important;
+}
+
+.react-flow__controls-button:hover {
+  background: #2a2a2a !important;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none !important;
+}
+
+.react-flow__controls-button svg {
+  fill: #fff !important;
+  max-width: 16px !important;
+  max-height: 16px !important;
+}
+
+/* Dashboard table row hover effect */
+.dashboard-table-row:hover {
+  background: rgba(22, 119, 255, 0.1) !important;
+}

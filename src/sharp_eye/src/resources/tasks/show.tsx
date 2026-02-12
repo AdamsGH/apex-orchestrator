@@ -6,6 +6,7 @@ import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
 import { LiveLogStream } from "../../components/LiveLogStream";
+import { CostBreakdown } from "../../components/CostBreakdown";
 
 interface TaskData {
   run_id: string;
@@ -13,7 +14,12 @@ interface TaskData {
   status: string;
   retry_count: number;
   waves: number[][];
-  results: Record<number, { success: boolean }>;
+  results: Record<number, {
+    success: boolean;
+    tokens_used?: number;
+    cost?: number;
+    model?: string;
+  }>;
   subtasks: {
     id: number;
     description: string;
@@ -23,6 +29,14 @@ interface TaskData {
   }[];
   validation_errors: string[];
   messages: string[];
+  phase_metrics?: Record<string, {
+    tokens_used: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost: number;
+    model: string;
+    call_count: number;
+  }>;
 }
 
 export const TaskShow: React.FC = () => {
@@ -147,6 +161,16 @@ export const TaskShow: React.FC = () => {
                   </Typography.Text>
                 )}
               </div>
+            ),
+          },
+          {
+            key: "cost",
+            label: "Cost Analysis",
+            children: (
+              <CostBreakdown
+                phaseMetrics={task?.phase_metrics}
+                workerResults={task?.results}
+              />
             ),
           },
           {

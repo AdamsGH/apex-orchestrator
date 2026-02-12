@@ -1,14 +1,14 @@
 import { Refine } from "@refinedev/core";
-import { ThemedLayoutV2, useNotificationProvider } from "@refinedev/antd";
+import { ThemedLayoutV2, useNotificationProvider, ThemedHeaderV2 } from "@refinedev/antd";
 import routerProvider from "@refinedev/react-router";
 import { BrowserRouter, Routes, Route, Outlet } from "react-router-dom";
-import { ConfigProvider, theme, App as AntdApp } from "antd";
+import { ConfigProvider, theme, App as AntdApp, Layout } from "antd";
 import {
   DashboardOutlined,
   OrderedListOutlined,
-  ThunderboltOutlined,
   FileTextOutlined,
   ApartmentOutlined,
+  ApiOutlined,
 } from "@ant-design/icons";
 
 import "@refinedev/antd/dist/reset.css";
@@ -18,12 +18,14 @@ import { liveProvider } from "./providers/live-provider";
 
 import { DashboardPage } from "./pages/dashboard";
 import { GraphPage } from "./pages/graph";
+import { ApiDocsPage } from "./pages/api-docs";
 import { TaskList } from "./resources/tasks/list";
 import { TaskCreate } from "./resources/tasks/create";
 import { TaskShow } from "./resources/tasks/show";
-import { RunList } from "./resources/runs/list";
-import { RunShow } from "./resources/runs/show";
 import { SkillList } from "./resources/skills/list";
+import { CustomSider } from "./components/CustomSider";
+
+const { Content } = Layout;
 
 function AppContent() {
   return (
@@ -46,12 +48,6 @@ function AppContent() {
           meta: { icon: <OrderedListOutlined /> },
         },
         {
-          name: "runs",
-          list: "/runs",
-          show: "/runs/show/:id",
-          meta: { icon: <ThunderboltOutlined /> },
-        },
-        {
           name: "skills",
           list: "/skills",
           meta: { icon: <FileTextOutlined /> },
@@ -61,15 +57,28 @@ function AppContent() {
           list: "/graph",
           meta: { icon: <ApartmentOutlined /> },
         },
+        {
+          name: "api-docs",
+          list: "/api-docs",
+          meta: { icon: <ApiOutlined />, label: "API Docs" },
+        },
       ]}
       options={{ syncWithLocation: true, disableTelemetry: true }}
     >
       <Routes>
         <Route
           element={
-            <ThemedLayoutV2>
-              <Outlet />
-            </ThemedLayoutV2>
+            <Layout style={{ minHeight: "100vh" }}>
+              <CustomSider />
+              <Layout>
+                <ThemedHeaderV2 />
+                <Content style={{ padding: "16px" }}>
+                  <div style={{ maxWidth: 1400, margin: "0 auto" }}>
+                    <Outlet />
+                  </div>
+                </Content>
+              </Layout>
+            </Layout>
           }
         >
           <Route index element={<DashboardPage />} />
@@ -78,13 +87,10 @@ function AppContent() {
             <Route path="create" element={<TaskCreate />} />
             <Route path="show/:id" element={<TaskShow />} />
           </Route>
-          <Route path="/runs">
-            <Route index element={<RunList />} />
-            <Route path="show/:id" element={<RunShow />} />
-          </Route>
           <Route path="/skills" element={<SkillList />} />
           <Route path="/graph" element={<GraphPage />} />
           <Route path="/graph/:runId" element={<GraphPage />} />
+          <Route path="/api-docs" element={<ApiDocsPage />} />
         </Route>
       </Routes>
     </Refine>

@@ -7,12 +7,58 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 
-from big_brain.api.models import TaskCreate, TaskResponse
+from big_brain.api.models import TaskCreate, TaskResponse, RunSummaryResponse
 from big_brain.graph.state import TaskStatus, create_initial_state
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+@router.get("", response_model=list[RunSummaryResponse])
+async def list_tasks(request: Request):
+    """Get list of all tasks with summary information from checkpointer."""
+    run_ids = request.app.state.runs.keys()
+    summaries = []
+
+    for run_id in run_ids:
+        try:
+            config = {"configurable": {"thread_id": run_id}}
+            snapshot = await request.app.state.graph.aget_state(config)
+
+            if snapshot is None or snapshot.values is None:
+                continue
+
+            state = snapshot.values
+            results = state.get("results", {})
+
+            # Sum worker costs
+            total_cost = sum(r.get("cost", 0) for r in results.values())
+
+            # Add phase_metrics costs (decompose, validate)
+            phase_metrics = state.get("phase_metrics", {})
+            for phase_name, metrics in phase_metrics.items():
+                if isinstance(metrics, dict):
+                    total_cost += metrics.get("cost", 0)
+
+            durations = [r.get("duration", 0) for r in results.values()]
+            avg_duration = sum(durations) / len(durations) if durations else 0.0
+
+            summaries.append(RunSummaryResponse(
+                run_id=run_id,
+                task_description=state["task_description"],
+                status=state["status"],
+                retry_count=state.get("retry_count", 0),
+                total_subtasks=len(state.get("subtasks", [])),
+                successful_subtasks=sum(1 for r in results.values() if r.get("success")),
+                total_cost=total_cost,
+                avg_duration=avg_duration,
+            ))
+        except Exception as e:
+            # Skip tasks that can't be loaded
+            continue
+
+    return summaries
 
 
 @router.post("/", response_model=TaskResponse)

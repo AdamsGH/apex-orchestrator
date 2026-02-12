@@ -4,6 +4,7 @@ import { Descriptions, Table, Typography, Tag } from "antd";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
+import { CostBreakdown } from "../../components/CostBreakdown";
 
 interface RunData {
   task_description: string;
@@ -20,6 +21,7 @@ interface RunData {
       tokens_used: number;
       cost: number;
       duration: number;
+      model?: string;
     }
   >;
   subtasks: {
@@ -30,6 +32,14 @@ interface RunData {
     model: string;
   }[];
   validation_errors: string[];
+  phase_metrics?: Record<string, {
+    tokens_used: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost: number;
+    model: string;
+    call_count: number;
+  }>;
 }
 
 export const RunShow: React.FC = () => {
@@ -73,6 +83,13 @@ export const RunShow: React.FC = () => {
           <WaveProgress waves={run.waves} results={run.results} />
         </div>
       )}
+
+      <div style={{ marginTop: 16 }}>
+        <CostBreakdown
+          phaseMetrics={run?.phase_metrics}
+          workerResults={run?.results}
+        />
+      </div>
 
       {results.length > 0 && (
         <div style={{ marginTop: 16 }}>

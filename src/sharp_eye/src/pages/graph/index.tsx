@@ -8,11 +8,14 @@ import {
   MiniMap,
   useNodesState,
   useEdgesState,
+  ReactFlowProvider,
   type Node,
   type Edge,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import "./graph.css";
 import { GraphNode } from "./nodes/GraphNode";
+import { GraphControls } from "./GraphControls";
 
 interface GraphData {
   nodes: {
@@ -32,7 +35,7 @@ interface GraphData {
 
 const nodeTypes = { graphNode: GraphNode };
 
-export const GraphPage: React.FC = () => {
+const GraphContent: React.FC = () => {
   const { runId } = useParams<{ runId: string }>();
 
   const url = runId ? `/api/graph/${runId}` : "/api/graph";
@@ -88,7 +91,16 @@ export const GraphPage: React.FC = () => {
   }
 
   return (
-    <div style={{ height: "calc(100vh - 120px)", width: "100%" }}>
+    <div
+      style={{
+        position: "fixed",
+        top: 64,
+        left: 200,
+        right: 0,
+        bottom: 0,
+        zIndex: 1,
+      }}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -100,14 +112,29 @@ export const GraphPage: React.FC = () => {
         proOptions={{ hideAttribution: true }}
       >
         <Background />
-        <Controls />
+        <Controls style={{ bottom: 16, left: 16 }} />
         <MiniMap
           nodeColor={(node) =>
             node.data?.isCurrent ? "#1677ff" : "#333"
           }
-          style={{ background: "#1a1a1a" }}
+          style={{ background: "#1a1a1a", bottom: 16, right: 16 }}
+          position="bottom-right"
+        />
+        <GraphControls
+          nodeCount={nodes.length}
+          edgeCount={edges.length}
+          runId={runId}
+          currentNode={graphData?.current_node}
         />
       </ReactFlow>
     </div>
+  );
+};
+
+export const GraphPage: React.FC = () => {
+  return (
+    <ReactFlowProvider>
+      <GraphContent />
+    </ReactFlowProvider>
   );
 };

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi.responses import PlainTextResponse
 from big_brain.api.models import SkillResponse
 
 router = APIRouter(prefix="/skills", tags=["skills"])
@@ -66,6 +67,34 @@ async def upload_skill(file: UploadFile = File(...)):
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+
+
+@router.get("/{name}", response_class=PlainTextResponse)
+async def get_skill(name: str):
+    """Get content of a specific skill file.
+
+    Args:
+        name: Name of the skill file to retrieve
+
+    Returns:
+        Plain text content of the skill file
+
+    Raises:
+        HTTPException: 404 if file not found, 400 if not .md file
+    """
+    if not name.endswith(".md"):
+        raise HTTPException(status_code=400, detail="Only .md files can be accessed")
+
+    file_path = SKILLS_DIR / name
+
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail=f"Skill {name} not found")
+
+    try:
+        content = file_path.read_text(encoding="utf-8")
+        return PlainTextResponse(content=content, media_type="text/plain; charset=utf-8")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to read file: {str(e)}")
 
 
 @router.delete("/{name}")

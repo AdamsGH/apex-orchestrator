@@ -9,13 +9,13 @@ export const TaskList: React.FC = () => {
   const { create } = useNavigation();
 
   const { data, isLoading, refetch } = useList({
-    resource: "runs",
+    resource: "tasks",
     queryOptions: {
       refetchInterval: 2000, // Auto-refresh every 2 seconds
     },
   });
 
-  const runs = data?.data ?? [];
+  const tasks = data?.data ?? [];
 
   return (
     <List
@@ -38,7 +38,7 @@ export const TaskList: React.FC = () => {
       }
     >
       <Table
-        dataSource={runs}
+        dataSource={tasks}
         rowKey="run_id"
         loading={isLoading}
         size="small"

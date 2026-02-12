@@ -6,12 +6,15 @@ import {
   CloseCircleOutlined,
   DollarOutlined,
 } from "@ant-design/icons";
+import { useNavigate } from "react-router-dom";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 
 const { Title } = Typography;
 
 export const DashboardPage: React.FC = () => {
+  const navigate = useNavigate();
+
   const { data: statsData, isLoading: statsLoading } = useCustom({
     url: "/api/stats",
     method: "get",
@@ -21,10 +24,10 @@ export const DashboardPage: React.FC = () => {
   });
 
   const { data: runsData, isLoading: runsLoading } = useList({
-    resource: "runs",
+    resource: "tasks",
     pagination: { pageSize: 5 },
     queryOptions: {
-      refetchInterval: 3000, // Auto-refresh runs every 3 seconds
+      refetchInterval: 3000, // Auto-refresh tasks every 3 seconds
     },
   });
 
@@ -92,6 +95,11 @@ export const DashboardPage: React.FC = () => {
           rowKey="run_id"
           pagination={false}
           size="small"
+          onRow={(record) => ({
+            onClick: () => navigate(`/tasks/show/${record.run_id}`),
+            style: { cursor: "pointer" },
+          })}
+          rowClassName="dashboard-table-row"
           columns={[
             {
               title: "Task",
