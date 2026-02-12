@@ -245,8 +245,8 @@ async def _llm_code_review(
         api_key=config.models.api_key,
         api_base=config.models.base_url,
         temperature=0.3,
-        max_tokens=1000,
-        timeout=120,  # Increased timeout for OpenRouter reliability
+        max_tokens=config.validation.max_tokens,
+        timeout=config.validation.timeout,
         drop_params=config.litellm.drop_params,
     )
 

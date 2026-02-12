@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from big_brain.config import config
+
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,8 @@ class MCPClient:
     def __init__(self, url: str = "http://localhost:3000") -> None:
         self.url = url.rstrip("/")
         self.mcp_endpoint = f"{self.url}/mcp"
-        self.timeout = 30.0
-        self.max_retries = 3
+        self.timeout = config.mcp.timeout
+        self.max_retries = config.mcp.max_retries
         self.base_delay = 1.0
         self._session_id: str | None = None
         self._request_id = 0

@@ -60,8 +60,8 @@ async def run_worker(
             model=litellm_model(model_id),
             api_key=config.models.api_key,
             base_url=config.models.base_url,
-            max_output_tokens=8000,  # Reasonable output limit
-            timeout=600,  # 10 minute timeout per LLM call (matches asyncio.wait_for)
+            max_output_tokens=config.worker.max_output_tokens,
+            timeout=config.worker.timeout,
         )
 
         # Create agent with FileEditor and Terminal tools
@@ -73,8 +73,9 @@ async def run_worker(
             ],
         )
 
-        # Build task prompt
-        task_prompt = _build_task_prompt(description, files, read_files)
+        # Build task prompt with validation feedback if available
+        validation_feedback = subtask.get("validation_feedback")
+        task_prompt = _build_task_prompt(description, files, read_files, validation_feedback)
 
         # Log the prompt to verify it's concise
         logger.info("Subtask %d: Prompt length: %d chars", subtask_id, len(task_prompt))
@@ -85,12 +86,16 @@ async def run_worker(
         conversation = Conversation(
             agent=agent,
             workspace=workspace,
-            max_iteration_per_run=3,
+            max_iteration_per_run=config.worker.max_iteration,
         )
 
         # Run in executor to avoid blocking the event loop
         # Use cost tracker to capture LiteLLM metrics from OpenHands SDK
-        logger.info("Subtask %d: Starting OpenHands conversation (timeout: 600s)...", subtask_id)
+        logger.info(
+            "Subtask %d: Starting OpenHands conversation (timeout: %ds)...",
+            subtask_id,
+            config.worker.timeout,
+        )
         loop = asyncio.get_event_loop()
 
         # Track LLM costs during OpenHands conversation
@@ -102,11 +107,11 @@ async def run_worker(
                         None,
                         lambda: _run_conversation(conversation, task_prompt),
                     ),
-                    timeout=600.0,  # 10 minutes timeout
+                    timeout=float(config.worker.timeout),
                 )
             except asyncio.TimeoutError:
                 duration = time.time() - start_time
-                error_msg = f"OpenHands conversation timed out after 600 seconds"
+                error_msg = f"OpenHands conversation timed out after {config.worker.timeout} seconds"
                 logger.error("Subtask %d: %s", subtask_id, error_msg)
                 return WorkerResult(
                     subtask_id=subtask_id,
@@ -186,6 +191,7 @@ def _build_task_prompt(
     description: str,
     files: list[str],
     read_files: list[str],
+    validation_feedback: list[str] | None = None,
 ) -> str:
     """Build a strict prompt for the OpenHands agent.
 
@@ -193,11 +199,19 @@ def _build_task_prompt(
         description: Task description.
         files: Files to modify.
         read_files: Files to read for context.
+        validation_feedback: Errors from previous validation (for retry).
 
     Returns:
         Formatted prompt string with strict constraints.
     """
     parts = [description]
+
+    # Add validation feedback if this is a retry
+    if validation_feedback:
+        parts.append("\n⚠️ PREVIOUS ATTEMPT FAILED - FIX THESE ISSUES:")
+        for i, error in enumerate(validation_feedback, 1):
+            parts.append(f"  {i}. {error}")
+        parts.append("\nPlease fix the above issues in your implementation.")
 
     if read_files:
         parts.append(f"\nFirst, read these files for context: {', '.join(read_files)}")

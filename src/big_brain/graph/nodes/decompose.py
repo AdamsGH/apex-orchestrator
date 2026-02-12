@@ -122,7 +122,7 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             api_key=config.models.api_key,
             api_base=config.models.base_url,
             temperature=0,
-            timeout=180,  # Increased from 60s to 180s for longer decomposition tasks
+            timeout=config.decompose.timeout,
             # response_format={"type": "json_object"},  # Disabled - causes 403 with Anthropic via OpenRouter
             drop_params=True,  # Drop unsupported params instead of erroring
         )
@@ -200,7 +200,8 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
                 "depends_on": st.depends_on,
                 "model": st.model,
                 "status": SubTaskStatus.PENDING,
-                "result": None
+                "result": None,
+                "validation_feedback": None,
             }
             subtasks.append(subtask)
             logger.debug(f"Created subtask {subtask['id']}: {subtask['description'][:50]}...")

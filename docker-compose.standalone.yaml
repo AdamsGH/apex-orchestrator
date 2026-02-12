@@ -65,6 +65,8 @@ services:
       - ./src/big_brain:/app/big_brain:rw
       # Point to your project directory
       - ${WORKSPACE_PATH:-.}:/workspace:ro
+      # Persistent checkpointer database
+      - checkpointer_data:/data
     depends_on:
       qdrant:
         condition: service_healthy
@@ -77,6 +79,17 @@ services:
       - ORCHESTRATOR_MODEL=${ORCHESTRATOR_MODEL:-anthropic/claude-4.5-sonnet}
       - WORKER_MODEL=${WORKER_MODEL:-anthropic/claude-haiku-4.5}
       - WORKSPACE_ROOT=/workspace
+      - CHECKPOINTER_DB_PATH=/data/checkpointer.db
+      - WORKER_MAX_RETRIES=${WORKER_MAX_RETRIES:-3}
+      - WORKER_MAX_OUTPUT_TOKENS=${WORKER_MAX_OUTPUT_TOKENS:-8000}
+      - WORKER_TIMEOUT=${WORKER_TIMEOUT:-600}
+      - WORKER_MAX_ITERATION=${WORKER_MAX_ITERATION:-3}
+      - MCP_TIMEOUT=${MCP_TIMEOUT:-30.0}
+      - MCP_MAX_RETRIES=${MCP_MAX_RETRIES:-3}
+      - VALIDATION_MAX_TOKENS=${VALIDATION_MAX_TOKENS:-1000}
+      - VALIDATION_TIMEOUT=${VALIDATION_TIMEOUT:-120}
+      - DECOMPOSE_TIMEOUT=${DECOMPOSE_TIMEOUT:-180}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - PYTHONUNBUFFERED=1
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8585/health"]
@@ -114,6 +127,8 @@ services:
 
 volumes:
   qdrant_data:
+    driver: local
+  checkpointer_data:
     driver: local
 
 networks:

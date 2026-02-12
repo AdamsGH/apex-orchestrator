@@ -9,7 +9,7 @@ from typing import Annotated, TypedDict
 
 class TaskStatus(str, Enum):
     """Status of the overall orchestration task.
-    
+
     Attributes:
         ANALYZING: Gathering context from codebase
         DECOMPOSING: Breaking task into subtasks
@@ -19,8 +19,9 @@ class TaskStatus(str, Enum):
         COMMITTING: Creating git commit with changes
         DONE: Task completed successfully
         FAILED: Task failed and cannot be retried
+        CANCELLED: Task was cancelled by user
     """
-    
+
     ANALYZING = "analyzing"
     DECOMPOSING = "decomposing"
     REVIEWING = "reviewing"
@@ -29,6 +30,7 @@ class TaskStatus(str, Enum):
     COMMITTING = "committing"
     DONE = "done"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class SubTaskStatus(str, Enum):
@@ -101,7 +103,7 @@ class WorkerResult(TypedDict):
 
 class SubTask(TypedDict):
     """Definition and status of a single subtask.
-    
+
     Attributes:
         id: Unique subtask identifier
         description: Human-readable description of what to do
@@ -111,8 +113,9 @@ class SubTask(TypedDict):
         model: LLM model to use for this subtask (default: 'sonnet')
         status: Current execution status
         result: Execution result if completed, None otherwise
+        validation_feedback: Errors from previous validation attempt (for retry)
     """
-    
+
     id: int
     description: str
     files: list[str]
@@ -121,6 +124,7 @@ class SubTask(TypedDict):
     model: str
     status: SubTaskStatus
     result: WorkerResult | None
+    validation_feedback: list[str] | None
 
 
 class ContextData(TypedDict):

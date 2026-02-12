@@ -77,6 +77,10 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
         worktree_map[current_wave[0]] = workspace
 
     # Update subtasks in current wave to RUNNING status with worktree path
+    # If this is a retry, add validation feedback to help workers fix issues
+    validation_errors = state.get("validation_errors", [])
+    retry_count = state.get("retry_count", 0)
+
     updated_subtasks = []
     for subtask in subtasks:
         if subtask["id"] in current_wave:
@@ -85,15 +89,42 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
                 "status": SubTaskStatus.RUNNING,
                 "worktree_path": worktree_map.get(subtask["id"], workspace),
             }
+
+            # Add validation feedback if this is a retry
+            if retry_count > 0 and validation_errors:
+                # Filter errors relevant to this subtask's files
+                subtask_files = set(subtask.get("files", []))
+                relevant_errors = [
+                    err for err in validation_errors
+                    if any(f in err for f in subtask_files)
+                ]
+                # If no file-specific errors, include general errors
+                if not relevant_errors and validation_errors:
+                    relevant_errors = validation_errors[:3]  # Limit to avoid overwhelming
+
+                updated["validation_feedback"] = relevant_errors
+                logger.info(
+                    "Retry %d for subtask %d with %d validation errors",
+                    retry_count, subtask["id"], len(relevant_errors)
+                )
+            else:
+                updated["validation_feedback"] = None
+
             updated_subtasks.append(updated)
             logger.debug("Subtask %d status → RUNNING (worktree: %s)", subtask["id"], updated["worktree_path"])
         else:
             updated_subtasks.append(subtask)
 
+    # Clear validation errors for this retry attempt
+    messages = [f"Wave {current_wave_idx + 1}: dispatching {wave_size} workers (git-isolated)"]
+    if retry_count > 0:
+        messages.append(f"Retry attempt {retry_count}/{config.worker.max_retries} with validation feedback")
+
     return {
         "subtasks": updated_subtasks,
         "status": TaskStatus.EXECUTING,
-        "messages": [f"Wave {current_wave_idx + 1}: dispatching {wave_size} workers (git-isolated)"],
+        "validation_errors": [],  # Clear errors for this retry
+        "messages": messages,
     }
 
 

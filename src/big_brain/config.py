@@ -57,10 +57,25 @@ class WorkerConfig(BaseModel):
         default_factory=lambda: int(os.getenv("OPENHANDS_MAX_STEPS", "30")),
         description="Max OpenHands agent steps per subtask",
     )
-    max_retries: int = Field(default=3, description="Max validation retries before failing")
+    max_retries: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_MAX_RETRIES", "3")),
+        description="Max validation retries before failing",
+    )
     parallel_limit: int = Field(
         default_factory=lambda: int(os.getenv("WORKER_PARALLEL_LIMIT", "4")),
         description="Max parallel workers per wave",
+    )
+    max_output_tokens: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_MAX_OUTPUT_TOKENS", "8000")),
+        description="Max output tokens per LLM call",
+    )
+    timeout: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_TIMEOUT", "600")),
+        description="Timeout in seconds per LLM call",
+    )
+    max_iteration: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_MAX_ITERATION", "3")),
+        description="Max iterations per worker run",
     )
 
 
@@ -98,6 +113,41 @@ class LiteLLMConfig(BaseModel):
     )
 
 
+class MCPConfig(BaseModel):
+    """MCP client configuration."""
+
+    timeout: float = Field(
+        default_factory=lambda: float(os.getenv("MCP_TIMEOUT", "30.0")),
+        description="MCP client request timeout in seconds",
+    )
+    max_retries: int = Field(
+        default_factory=lambda: int(os.getenv("MCP_MAX_RETRIES", "3")),
+        description="Max retries for MCP requests",
+    )
+
+
+class ValidationConfig(BaseModel):
+    """Validation node configuration."""
+
+    max_tokens: int = Field(
+        default_factory=lambda: int(os.getenv("VALIDATION_MAX_TOKENS", "1000")),
+        description="Max tokens for validation LLM calls",
+    )
+    timeout: int = Field(
+        default_factory=lambda: int(os.getenv("VALIDATION_TIMEOUT", "120")),
+        description="Timeout in seconds for validation",
+    )
+
+
+class DecomposeConfig(BaseModel):
+    """Decompose node configuration."""
+
+    timeout: int = Field(
+        default_factory=lambda: int(os.getenv("DECOMPOSE_TIMEOUT", "180")),
+        description="Timeout in seconds for decomposition",
+    )
+
+
 class ApexConfig(BaseModel):
     """Root configuration for APEX orchestrator."""
 
@@ -105,6 +155,9 @@ class ApexConfig(BaseModel):
     worker: WorkerConfig = Field(default_factory=WorkerConfig)
     routellm: RouteLLMConfig = Field(default_factory=RouteLLMConfig)
     litellm: LiteLLMConfig = Field(default_factory=LiteLLMConfig)
+    mcp: MCPConfig = Field(default_factory=MCPConfig)
+    validation: ValidationConfig = Field(default_factory=ValidationConfig)
+    decompose: DecomposeConfig = Field(default_factory=DecomposeConfig)
 
     qdrant_url: str = Field(
         default_factory=lambda: os.getenv("QDRANT_URL", "http://localhost:6333"),
@@ -121,6 +174,13 @@ class ApexConfig(BaseModel):
             "EMBEDDING_MODEL", "all-MiniLM-L6-v2"
         ),
         description="Sentence-transformers model for RAG embeddings",
+    )
+
+    checkpointer_db_path: str = Field(
+        default_factory=lambda: os.getenv(
+            "CHECKPOINTER_DB_PATH", "/data/checkpointer.db"
+        ),
+        description="SQLite database path for persistent checkpointer",
     )
 
     prompts_dir: Path = Field(default=PROMPTS_DIR)

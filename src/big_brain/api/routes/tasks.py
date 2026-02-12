@@ -84,10 +84,6 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
     run_id = str(uuid4())
     initial_state = create_initial_state(task_create.description)
 
-    # Track run_id (checkpointer handles state)
-    request.app.state.runs[run_id] = True
-    logger.info(f"Created task {run_id}: {task_create.description}")
-
     # Start graph execution in background
     async def run_graph() -> None:
         """Execute graph and update state via checkpointer."""
@@ -98,13 +94,39 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
             result = await request.app.state.graph.ainvoke(initial_state, config)
             logger.info(f"[DEBUG] Graph ainvoke completed for task {run_id}")
             logger.info(f"Task {run_id} completed successfully with status: {result.get('status')}")
+        except asyncio.CancelledError:
+            logger.warning(f"Task {run_id} was cancelled")
+            # Update state to CANCELLED in checkpointer
+            try:
+                config = {"configurable": {"thread_id": run_id}}
+                snapshot = await request.app.state.graph.aget_state(config)
+                if snapshot and snapshot.values:
+                    state = snapshot.values.copy()
+                    state["status"] = TaskStatus.CANCELLED
+                    state["messages"].append(f"Task cancelled by user")
+                    await request.app.state.graph.aupdate_state(config, state)
+            except Exception as e:
+                logger.error(f"Failed to update cancelled state for {run_id}: {e}")
+            raise
         except Exception as e:
             logger.error(f"Task {run_id} failed: {e}", exc_info=True)
+        finally:
+            # Clean up task reference
+            if run_id in request.app.state.tasks:
+                del request.app.state.tasks[run_id]
 
-    # Create background task
+    # Create background task and track it
     logger.info(f"[DEBUG] Creating background task for {run_id}")
-    asyncio.create_task(run_graph())
+    task = asyncio.create_task(run_graph())
+
+    # Track both the task and a simple marker
+    if not hasattr(request.app.state, "tasks"):
+        request.app.state.tasks = {}
+    request.app.state.tasks[run_id] = task
+    request.app.state.runs[run_id] = True
+
     logger.info(f"[DEBUG] Background task created for {run_id}")
+    logger.info(f"Created task {run_id}: {task_create.description}")
     
     # Return initial response
     return TaskResponse(
@@ -172,23 +194,50 @@ async def get_task_status(run_id: str, request: Request) -> TaskResponse:
 
 @router.delete("/{run_id}")
 async def cancel_task(run_id: str, request: Request) -> dict:
-    """Cancel a task (future: implement cancellation token).
-    
+    """Cancel a running task by cancelling its asyncio.Task.
+
     Args:
         run_id: Unique task run identifier
         request: FastAPI request object for accessing app state
-        
+
     Returns:
-        Confirmation message
-        
+        Confirmation message with cancellation status
+
     Raises:
-        HTTPException: If task not found
+        HTTPException: If task not found or already completed
     """
     if run_id not in request.app.state.runs:
         logger.warning(f"Task {run_id} not found for cancellation")
         raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
-    
-    logger.info(f"Cancellation requested for task {run_id}")
-    # TODO: Implement cancellation token support
-    
-    return {"message": f"Cancellation requested for task {run_id}"}
+
+    # Check if task is still running
+    if not hasattr(request.app.state, "tasks") or run_id not in request.app.state.tasks:
+        logger.warning(f"Task {run_id} is not running (already completed or failed)")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Task {run_id} is not running and cannot be cancelled"
+        )
+
+    # Get the asyncio.Task and cancel it
+    task = request.app.state.tasks[run_id]
+
+    if task.done():
+        logger.info(f"Task {run_id} already completed, cannot cancel")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Task {run_id} has already completed"
+        )
+
+    # Cancel the task
+    task.cancel()
+    logger.info(f"Cancelled task {run_id}")
+
+    # Clean up references
+    del request.app.state.tasks[run_id]
+    del request.app.state.runs[run_id]
+
+    return {
+        "message": f"Task {run_id} cancelled successfully",
+        "run_id": run_id,
+        "status": "cancelled"
+    }
