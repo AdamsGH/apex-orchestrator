@@ -110,10 +110,37 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
         )
 
         raw_content = llm_response.choices[0].message.content
-        # Strip ```json ... ``` wrapper if present
-        raw_content = re.sub(r'^```(?:json)?\s*', '', raw_content.strip())
-        raw_content = re.sub(r'\s*```$', '', raw_content.strip())
-        response = DecomposeResponse.model_validate_json(raw_content)
+
+        # Strip markdown code blocks and extract pure JSON
+        # Handle cases like:
+        # ```json\n{...}\n```
+        # {...}\n\nSome explanation text
+        # ```json\n{...}\n```\nSome explanation
+        raw_content = raw_content.strip()
+
+        # Remove markdown code fence if present
+        if raw_content.startswith('```'):
+            # Find first newline after opening fence
+            first_newline = raw_content.find('\n')
+            if first_newline != -1:
+                raw_content = raw_content[first_newline + 1:]
+            # Remove closing fence if present
+            if '```' in raw_content:
+                raw_content = raw_content[:raw_content.rfind('```')]
+
+        # Extract JSON object: find first { and last }
+        first_brace = raw_content.find('{')
+        last_brace = raw_content.rfind('}')
+
+        if first_brace == -1 or last_brace == -1:
+            logger.error(f"No JSON object found in LLM response. Content: {raw_content[:200]}")
+            raise ValueError("LLM response does not contain a JSON object")
+
+        json_content = raw_content[first_brace:last_brace + 1]
+
+        logger.debug(f"Extracted JSON length: {len(json_content)} chars")
+
+        response = DecomposeResponse.model_validate_json(json_content)
 
         logger.info("LLM returned %d subtasks in %d waves", len(response.subtasks), len(response.waves))
         

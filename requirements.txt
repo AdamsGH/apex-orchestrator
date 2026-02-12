@@ -9,6 +9,7 @@ python-dotenv>=1.0,<2.0
 structlog>=24.0
 
 # Worker execution (OpenHands SDK)
+openhands>=1.12,<2.0  # Main package with tools (FileEditorTool, TerminalTool)
 openhands-sdk>=1.0,<2.0
 openhands-aci>=0.3,<1.0
 

@@ -35,7 +35,7 @@ services:
       # Mount parent directory as workspace (adjust for standalone usage)
       # For submodule in project: ../ points to project root
       # For standalone: set WORKSPACE_PATH env or change to specific path
-      - ${WORKSPACE_PATH:-../}:/workspace:ro
+      - ${WORKSPACE_PATH:-../}:/workspace:rw
     depends_on:
       qdrant:
         condition: service_healthy
@@ -63,7 +63,7 @@ services:
       # Mount workspace for code analysis and execution
       # For submodule: ../ = project root
       # For standalone: set WORKSPACE_PATH to target project
-      - ${WORKSPACE_PATH:-../}:/workspace:ro
+      - ${WORKSPACE_PATH:-../}:/workspace:rw
     depends_on:
       qdrant:
         condition: service_healthy

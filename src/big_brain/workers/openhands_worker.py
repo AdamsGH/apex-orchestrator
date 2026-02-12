@@ -9,7 +9,7 @@ from typing import Any
 
 from big_brain.config import config
 from big_brain.graph.state import SubTask, WorkerResult
-from big_brain.workers.routing import get_model_for_subtask
+from big_brain.workers.routing import get_model_for_subtask, litellm_model
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,8 @@ async def run_worker(
         WorkerResult with success, changed_files, cost, tokens_used, duration.
     """
     from openhands.sdk import LLM, Agent, Conversation, Tool
+    from openhands.tools.file_editor import FileEditorTool
+    from openhands.tools.terminal import TerminalTool
 
     subtask_id = subtask["id"]
     description = subtask["description"]
@@ -48,19 +50,21 @@ async def run_worker(
     start_time = time.time()
 
     try:
-        # Initialize LLM
+        # Initialize LLM with openrouter/ prefix for LiteLLM
+        # Limit max_tokens to avoid exceeding context window (200k total)
         llm = LLM(
-            model=model_id,
+            model=litellm_model(model_id),
             api_key=config.models.api_key,
             base_url=config.models.base_url,
+            max_tokens=8000,  # Reasonable output limit
         )
 
-        # Create agent with tools (names registered by openhands-aci)
+        # Create agent with FileEditor and Terminal tools
         agent = Agent(
             llm=llm,
             tools=[
-                Tool(name="file_editor"),
-                Tool(name="bash"),
+                Tool(name=FileEditorTool.name),
+                Tool(name=TerminalTool.name),
             ],
         )
 
@@ -68,10 +72,11 @@ async def run_worker(
         task_prompt = _build_task_prompt(description, files, read_files)
 
         # Create conversation and run
+        # Reduce max_iteration from 30 to 10 to stay within context limits
         conversation = Conversation(
             agent=agent,
             workspace=workspace,
-            max_steps=config.worker.max_steps,
+            max_iteration_per_run=10,
         )
 
         # Run in executor to avoid blocking the event loop
