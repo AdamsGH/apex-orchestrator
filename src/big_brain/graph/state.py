@@ -47,26 +47,56 @@ class SubTaskStatus(str, Enum):
     FAILED = "failed"
 
 
+class PhaseMetrics(TypedDict):
+    """Metrics for a single orchestration phase (analyze, decompose, validate).
+
+    Attributes:
+        tokens_used: Total tokens consumed (input + output)
+        prompt_tokens: Input tokens used
+        completion_tokens: Output tokens generated
+        cost: Cost in USD for this phase
+        duration: Phase execution time in seconds
+        model: Model used for this phase
+        call_count: Number of LLM API calls made
+    """
+
+    tokens_used: int
+    prompt_tokens: int
+    completion_tokens: int
+    cost: float
+    duration: float
+    model: str
+    call_count: int
+
+
 class WorkerResult(TypedDict):
     """Result of a single worker execution.
-    
+
     Attributes:
         subtask_id: ID of the subtask that was executed
         success: Whether execution was successful
         changed_files: List of files modified by the worker
         error: Error message if execution failed, None otherwise
         tokens_used: Total tokens consumed (input + output)
+        prompt_tokens: Input tokens used
+        completion_tokens: Output tokens generated
         cost: Cost in USD for this execution
         duration: Execution time in seconds
+        model: Model used for execution
+        call_count: Number of LLM calls made during execution
     """
-    
+
     subtask_id: int
     success: bool
     changed_files: list[str]
     error: str | None
     tokens_used: int
+    prompt_tokens: int
+    completion_tokens: int
     cost: float
     duration: float
+    model: str
+    call_count: int
 
 
 class SubTask(TypedDict):
@@ -122,27 +152,29 @@ def _merge_dicts(left: dict, right: dict) -> dict:
 
 class OrchestratorState(TypedDict):
     """Central state for APEX orchestrator LangGraph.
-    
+
     This is the single source of truth for all data flowing through the graph.
     Fields with Annotated[..., operator.add] are reducers that accumulate values.
-    
+
     Attributes:
         task_description: Original task from user
         context: Gathered context from codebase
         subtasks: List of decomposed subtasks
         waves: List of execution waves (each wave is a list of subtask IDs)
         results: Mapping of subtask ID to execution result
+        phase_metrics: Metrics for each phase (analyze, decompose, validate)
         validation_errors: List of validation errors found
         retry_count: Number of retries attempted (accumulates)
         status: Current status of the orchestration
         messages: Log messages (accumulates)
     """
-    
+
     task_description: str
     context: ContextData
     subtasks: list[SubTask]
     waves: list[list[int]]
     results: Annotated[dict[int, WorkerResult], _merge_dicts]
+    phase_metrics: Annotated[dict[str, PhaseMetrics], _merge_dicts]
     validation_errors: list[str]
     retry_count: Annotated[int, operator.add]
     status: TaskStatus
@@ -178,6 +210,7 @@ def create_initial_state(task: str) -> OrchestratorState:
         subtasks=[],
         waves=[],
         results={},
+        phase_metrics={},
         validation_errors=[],
         retry_count=0,
         status=TaskStatus.ANALYZING,

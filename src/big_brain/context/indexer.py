@@ -65,6 +65,7 @@ class CodebaseIndexer:
             '.claude',
             '.aider',
             'todo',
+            'apex',  # Orchestrator code should not edit itself
         }
     
     def _embed(self, text: str) -> list[float]:

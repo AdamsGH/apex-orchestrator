@@ -6,13 +6,15 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import litellm
 
 from big_brain.config import config
-from big_brain.graph.state import OrchestratorState, TaskStatus
+from big_brain.graph.state import OrchestratorState, PhaseMetrics, TaskStatus
+from big_brain.utils.cost_tracking import track_llm_cost
 from big_brain.workers.routing import get_orchestrator_model, litellm_model
 
 logger = logging.getLogger(__name__)
@@ -20,19 +22,20 @@ logger = logging.getLogger(__name__)
 
 async def validate_node(state: OrchestratorState) -> dict:
     """Validate all worker results and check for conflicts.
-    
+
     Performs 4 checks:
     1. All workers succeeded (success=True)
     2. Changed files exist and are readable
     3. LLM code review via Sonnet
     4. Python syntax check for .py files
-    
+
     Args:
         state: Current orchestrator state with results from workers
-        
+
     Returns:
         Dict with validation_errors, retry_count, status, and messages
     """
+    start_time = time.time()
     validation_errors: list[str] = []
     messages: list[str] = [f"Validating {len(state['results'])} worker results..."]
     
@@ -66,13 +69,13 @@ async def validate_node(state: OrchestratorState) -> dict:
     file_contents: dict[str, str] = {}
     for file_path in changed_files:
         try:
-            full_path = Path(file_path)
+            full_path = Path(config.workspace_root) / file_path
             if not full_path.exists():
                 error_msg = f"File not found: {file_path}"
                 validation_errors.append(error_msg)
                 messages.append(f"❌ {error_msg}")
                 continue
-            
+
             content = full_path.read_text(encoding="utf-8")
             file_contents[file_path] = content
         except Exception as e:
@@ -124,23 +127,28 @@ async def validate_node(state: OrchestratorState) -> dict:
     messages.append("✅ Python syntax valid")
     
     # Check 4: LLM code review
+    llm_metrics = None
     try:
-        review_result = await _llm_code_review(
+        review_result, llm_metrics = await _llm_code_review(
             task_description=state["task_description"],
             file_contents=file_contents,
         )
-        
+
         if not review_result["approved"]:
-            validation_errors.extend(review_result["errors"])
+            # Convert errors to strings (LLM may return dict or str)
             for error in review_result["errors"]:
-                messages.append(f"❌ {error}")
+                error_str = error if isinstance(error, str) else str(error)
+                validation_errors.append(error_str)
+                messages.append(f"❌ {error_str}")
             for suggestion in review_result["suggestions"]:
-                messages.append(f"💡 {suggestion}")
+                suggestion_str = suggestion if isinstance(suggestion, str) else str(suggestion)
+                messages.append(f"💡 {suggestion_str}")
         else:
             messages.append("✅ LLM code review passed")
             for suggestion in review_result["suggestions"]:
-                messages.append(f"💡 {suggestion}")
-    
+                suggestion_str = suggestion if isinstance(suggestion, str) else str(suggestion)
+                messages.append(f"💡 {suggestion_str}")
+
     except Exception as e:
         logger.error(f"LLM code review failed: {e}")
         error_msg = f"Code review error: {str(e)}"
@@ -148,6 +156,22 @@ async def validate_node(state: OrchestratorState) -> dict:
         messages.append(f"❌ {error_msg}")
     
     # Determine next step
+    duration = time.time() - start_time
+
+    # Create phase metrics if LLM review was performed
+    phase_metrics_dict = {}
+    if llm_metrics:
+        phase_metric: PhaseMetrics = {
+            "tokens_used": llm_metrics["total_tokens"],
+            "prompt_tokens": llm_metrics["prompt_tokens"],
+            "completion_tokens": llm_metrics["completion_tokens"],
+            "cost": llm_metrics["total_cost"],
+            "duration": duration,
+            "model": llm_metrics["model"],
+            "call_count": llm_metrics["call_count"],
+        }
+        phase_metrics_dict = {"validate": phase_metric}
+
     if validation_errors:
         # retry_count uses operator.add; if accumulated + 1 >= max, route will go to "fail"
         will_fail = (state.get("retry_count", 0) + 1) >= config.worker.max_retries
@@ -156,22 +180,27 @@ async def validate_node(state: OrchestratorState) -> dict:
             "retry_count": 1,
             "status": TaskStatus.FAILED if will_fail else TaskStatus.EXECUTING,
             "messages": messages,
+            "phase_metrics": phase_metrics_dict,
         }
-    
+
     messages.append("✅ All validations passed")
     return {
         "validation_errors": [],
         "retry_count": 0,
         "status": TaskStatus.COMMITTING,
         "messages": messages,
+        "phase_metrics": phase_metrics_dict,
     }
 
 
 async def _llm_code_review(
     task_description: str,
     file_contents: dict[str, str],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Call LLM via LiteLLM for code review.
+
+    Returns:
+        Tuple of (review_result, metrics)
 
     Args:
         task_description: Original task description
@@ -201,8 +230,14 @@ async def _llm_code_review(
         changes=changes_text,
     )
 
-    model = litellm_model(get_orchestrator_model())
+    # Use Haiku for LLM validation (faster and cheaper than Sonnet)
+    model = litellm_model(config.models.worker_cheap)
+    model_name = config.models.worker_cheap
 
+    logger.info("LLM validation starting with model: %s", model)
+
+    # Track LLM costs during validation
+    # Note: litellm.success_callback doesn't work with acompletion, so we extract metrics directly
     response = await litellm.acompletion(
         model=model,
         messages=[{"role": "user", "content": prompt}],
@@ -210,10 +245,38 @@ async def _llm_code_review(
         api_base=config.models.base_url,
         temperature=0.3,
         max_tokens=1000,
-        timeout=60,
-        response_format={"type": "json_object"},
+        timeout=120,  # Increased timeout for OpenRouter reliability
         drop_params=config.litellm.drop_params,
     )
+
+    # Extract metrics directly from response (success_callback doesn't work with acompletion)
+    usage = response.usage if hasattr(response, 'usage') else None
+    if usage:
+        prompt_tokens = getattr(usage, 'prompt_tokens', 0)
+        completion_tokens = getattr(usage, 'completion_tokens', 0)
+        total_tokens = prompt_tokens + completion_tokens
+
+        # Calculate cost
+        try:
+            cost = litellm.completion_cost(completion_response=response)
+        except Exception:
+            cost = 0.0
+
+        metrics = {
+            "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_cost": cost,
+            "call_count": 1,
+            "model_calls": {model_name: 1},
+            "model": model_name,
+        }
+        logger.info(f"Validate metrics: tokens={total_tokens} [{prompt_tokens}+{completion_tokens}], cost=${cost:.4f}")
+    else:
+        logger.warning("No usage data in validate response")
+        metrics = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_cost": 0.0, "call_count": 0, "model_calls": {}, "model": model_name}
+
+    logger.info("LLM validation completed successfully (tokens=%d, cost=$%.4f)", metrics["total_tokens"], metrics["total_cost"])
 
     content = response.choices[0].message.content
 
@@ -228,11 +291,12 @@ async def _llm_code_review(
             json_str = content
 
         review = json.loads(json_str)
-        return {
+        review_result = {
             "approved": review.get("approved", False),
             "errors": review.get("errors", []),
             "suggestions": review.get("suggestions", []),
         }
+        return review_result, metrics
     except json.JSONDecodeError as e:
         logger.error("Failed to parse LLM response: %s", content)
         raise ValueError(f"Invalid JSON in LLM response: {e}")

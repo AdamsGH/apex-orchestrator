@@ -6,7 +6,19 @@ from pydantic import BaseModel, Field
 from big_brain.graph.state import (
     TaskStatus,
     SubTaskStatus,
+    PhaseMetrics,
 )
+
+
+class PhaseMetricsResponse(BaseModel):
+    """Response model for PhaseMetrics."""
+    tokens_used: int
+    prompt_tokens: int
+    completion_tokens: int
+    cost: float
+    duration: float
+    model: str
+    call_count: int
 
 
 class WorkerResultResponse(BaseModel):
@@ -16,8 +28,12 @@ class WorkerResultResponse(BaseModel):
     changed_files: list[str]
     error: Optional[str] = None
     tokens_used: int
+    prompt_tokens: int
+    completion_tokens: int
     cost: float
     duration: float
+    model: str
+    call_count: int
 
 
 class SubTaskResponse(BaseModel):
@@ -49,6 +65,7 @@ class RunResponse(BaseModel):
     subtasks: list[SubTaskResponse]
     waves: list[list[int]]
     results: dict[int, WorkerResultResponse]
+    phase_metrics: dict[str, PhaseMetricsResponse]
     validation_errors: list[str]
     retry_count: int
     status: TaskStatus
@@ -119,6 +136,7 @@ class TaskResponse(BaseModel):
     subtasks: list[SubTaskResponse]
     waves: list[list[int]]
     results: dict[int, WorkerResultResponse]
+    phase_metrics: dict[str, PhaseMetricsResponse]
     validation_errors: list[str]
     retry_count: int
     status: TaskStatus

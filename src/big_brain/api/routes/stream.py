@@ -54,12 +54,25 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
         
         try:
             while True:
-                # Get current state
+                # Get current state from checkpointer
                 if run_id not in request.app.state.runs:
                     logger.warning(f"Task {run_id} disappeared from state")
                     break
-                
-                state = request.app.state.runs[run_id]
+
+                try:
+                    config = {"configurable": {"thread_id": run_id}}
+                    snapshot = await request.app.state.graph.aget_state(config)
+
+                    if snapshot is None or snapshot.values is None:
+                        logger.warning(f"No state found in checkpointer for task {run_id}")
+                        break
+
+                    state = snapshot.values
+                except Exception as e:
+                    logger.error(f"Failed to get state for {run_id}: {e}")
+                    await asyncio.sleep(0.5)
+                    continue
+
                 current_status = state["status"]
                 current_message_count = len(state["messages"])
                 current_result_count = len(state["results"])

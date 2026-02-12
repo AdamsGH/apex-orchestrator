@@ -70,11 +70,16 @@ services:
       mcp-server:
         condition: service_healthy
     environment:
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - MCP_SERVER_URL=http://mcp-server:3000
       - ORCHESTRATOR_MODEL=${ORCHESTRATOR_MODEL:-anthropic/claude-4.5-sonnet}
       - WORKER_MODEL=${WORKER_MODEL:-anthropic/claude-haiku-4.5}
+      - WORKER_CHEAP_MODEL=${WORKER_CHEAP_MODEL:-anthropic/claude-haiku-4.5}
+      - WORKER_LARGE_CTX_MODEL=${WORKER_LARGE_CTX_MODEL:-google/gemini-3-flash-preview}
+      - ROUTELLM_THRESHOLD=${ROUTELLM_THRESHOLD:-0.5}
+      - ROUTELLM_STRONG_MODEL=${ROUTELLM_STRONG_MODEL:-anthropic/claude-sonnet-4.5}
+      - ROUTELLM_WEAK_MODEL=${ROUTELLM_WEAK_MODEL:-anthropic/claude-haiku-4.5}
       - WORKSPACE_ROOT=/workspace
       - PYTHONUNBUFFERED=1
     healthcheck:

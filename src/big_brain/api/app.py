@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from big_brain.api.routes import graph, runs, skills, stats, stream, tasks
 from big_brain.graph.builder import build_graph
+from big_brain.utils.cost_tracking import register_litellm_callback
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: build and store LangGraph. Shutdown: cleanup."""
+    # Register LiteLLM callback for cost tracking
+    register_litellm_callback()
+    logger.info("LiteLLM cost tracking callback registered")
+
     app.state.graph = build_graph()
     app.state.runs = {}
     logger.info("LangGraph compiled and ready")

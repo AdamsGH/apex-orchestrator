@@ -15,12 +15,17 @@ export const DashboardPage: React.FC = () => {
   const { data: statsData, isLoading: statsLoading } = useCustom({
     url: "/api/stats",
     method: "get",
+    queryOptions: {
+      refetchInterval: 3000, // Auto-refresh stats every 3 seconds
+    },
   });
 
   const { data: runsData, isLoading: runsLoading } = useList({
     resource: "runs",
     pagination: { pageSize: 5 },
-    sorters: [{ field: "created_at", order: "desc" }],
+    queryOptions: {
+      refetchInterval: 3000, // Auto-refresh runs every 3 seconds
+    },
   });
 
   const stats = statsData?.data as
@@ -84,7 +89,7 @@ export const DashboardPage: React.FC = () => {
       <Card title="Recent Runs" style={{ marginTop: 16 }} loading={runsLoading}>
         <Table
           dataSource={runs}
-          rowKey="task_description"
+          rowKey="run_id"
           pagination={false}
           size="small"
           columns={[

@@ -24,13 +24,13 @@ class ModelConfig(BaseModel):
     )
     worker_default: str = Field(
         default_factory=lambda: os.getenv(
-            "WORKER_MODEL", "anthropic/claude-haiku-4-5-20241022"
+            "WORKER_MODEL", "anthropic/claude-haiku-4.5"
         ),
         description="Default model for worker subtasks",
     )
     worker_cheap: str = Field(
         default_factory=lambda: os.getenv(
-            "WORKER_CHEAP_MODEL", "deepseek/deepseek-chat"
+            "WORKER_CHEAP_MODEL", "anthropic/claude-haiku-4.5"
         ),
         description="Cheap model for simple worker subtasks",
     )

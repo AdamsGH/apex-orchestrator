@@ -53,35 +53,49 @@ def build_graph(*, dry_run: bool = False) -> StateGraph:
     """
     # Create state graph
     graph = StateGraph(OrchestratorState)
+    logger.debug("Created new StateGraph with OrchestratorState schema")
     
     # Add nodes
     graph.add_node("analyze", analyze_node)
+    logger.debug(f"Added 'analyze' node: {analyze_node.__name__}")
     graph.add_node("decompose", decompose_node)
+    logger.debug(f"Added 'decompose' node: {decompose_node.__name__}")
     graph.add_node("execute", execute_node)
+    logger.debug(f"Added 'execute' node: {execute_node.__name__}")
     graph.add_node("worker", worker_node)
+    logger.debug(f"Added 'worker' node: {worker_node.__name__}")
     graph.add_node("validate", validate_node)
+    logger.debug(f"Added 'validate' node: {validate_node.__name__}")
     graph.add_node("commit", commit_node)
+    logger.debug(f"Added 'commit' node: {commit_node.__name__}")
     
     logger.debug("Added 6 nodes to graph")
     
     # Add edges — with failure short-circuits
     graph.add_edge(START, "analyze")
+    logger.debug("Added edge: START → analyze")
+    
     graph.add_conditional_edges(
         "analyze",
         _route_after_node,
         {"continue": "decompose", "fail": END},
     )
+    logger.debug("Added conditional edges from analyze: continue→decompose, fail→END")
+    
     graph.add_conditional_edges(
         "decompose",
         _route_after_node,
         {"continue": "execute", "fail": END},
     )
+    logger.debug("Added conditional edges from decompose: continue→execute, fail→END")
 
     # execute_node updates state, then route_after_execute dispatches Send to workers
     graph.add_conditional_edges("execute", route_after_execute, ["worker", "validate"])
+    logger.debug("Added conditional edges from execute: route_after_execute → [worker, validate]")
 
     # All workers converge to validate
     graph.add_edge("worker", "validate")
+    logger.debug("Added edge: worker → validate")
     
     # Conditional edge from validate
     graph.add_conditional_edges(
@@ -93,21 +107,30 @@ def build_graph(*, dry_run: bool = False) -> StateGraph:
             "fail": END,
         }
     )
+    logger.debug("Added conditional edges from validate: commit→commit, retry→execute, fail→END")
     
     # commit leads to end
     graph.add_edge("commit", END)
+    logger.debug("Added edge: commit → END")
     
     logger.debug("Added edges to graph")
     
     # Compile with memory checkpointer
     checkpointer = MemorySaver()
+    logger.debug(f"Creating MemorySaver checkpointer with options: {checkpointer.__dict__}")
+    
     compile_kwargs: dict = {"checkpointer": checkpointer}
     if dry_run:
         compile_kwargs["interrupt_after"] = ["decompose"]
+        logger.debug(f"Setting interrupt_after: {compile_kwargs['interrupt_after']} for dry-run mode")
+    else:
+        logger.debug("No interrupt points set (full execution mode)")
+    
+    logger.debug(f"Compiling graph with parameters: {compile_kwargs}")
     compiled_graph = graph.compile(**compile_kwargs)
 
     logger.info("Graph compiled successfully with MemorySaver checkpointer")
-    
+
     return compiled_graph
 
 

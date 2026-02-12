@@ -4,6 +4,13 @@ RUN apt-get update && apt-get install -y \
     curl git \
     && rm -rf /var/lib/apt/lists/*
 
+# Configure git to allow workspace directory (fixes dubious ownership error)
+RUN git config --global --add safe.directory /workspace
+
+# Configure git user for commits
+RUN git config --global user.email "apex@orchestrator.local" \
+    && git config --global user.name "APEX Orchestrator"
+
 # Install from requirements.txt for consistency
 COPY apex/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \

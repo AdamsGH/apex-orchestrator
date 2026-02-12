@@ -77,13 +77,11 @@ Examples:
     
     try:
         # Build graph
-        logger.debug("Building LangGraph...")
         graph = build_graph(dry_run=args.dry_run)
-        logger.debug("Graph built successfully")
-        
+
         # Create initial state
         initial_state = create_initial_state(args.task)
-        logger.debug(f"Initial state created with status: {initial_state['status']}")
+        logger.debug(f"Initial state full structure: {json.dumps(initial_state, indent=2)}")
         
         # Create config with unique thread ID
         thread_id = str(uuid4())
@@ -92,11 +90,14 @@ Examples:
         
         # Start timer
         start_time = time.time()
+        logger.debug(f"Execution started at: {start_time}")
         
         if args.dry_run:
             # Run only analyze and decompose
             logger.info("Running ANALYZE phase...")
+            logger.debug(f"Invoking graph with initial state: {json.dumps(initial_state, indent=2)}")
             state = await graph.ainvoke(initial_state, config)
+            logger.debug(f"State after ANALYZE: {json.dumps(state, indent=2)}")
             
             # Check if we reached decompose
             if state["status"] == TaskStatus.DECOMPOSING or state["status"] == TaskStatus.REVIEWING:
@@ -139,9 +140,14 @@ Examples:
         else:
             # Full execution
             logger.info("Running full orchestration...")
+            logger.debug(f"Invoking graph with initial state: {json.dumps(initial_state, indent=2)}")
+            logger.debug(f"Using config: {config}")
             state = await graph.ainvoke(initial_state, config)
+            logger.debug(f"State after full execution: {json.dumps(state, indent=2)}")
+            logger.debug(f"State transitions: {state.get('transitions', [])}")
             
             duration = time.time() - start_time
+            logger.debug(f"Execution completed in {duration:.2f} seconds")
             
             # Display results
             print("\n" + "="*60)

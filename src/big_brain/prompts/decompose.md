@@ -9,17 +9,21 @@ Break down the following task into independent subtasks that can be executed in 
 ## Project Context
 {context}
 
-## Rules
-1. Each subtask modifies a **small, focused set of files** (1-3 files ideal)
-2. Subtasks in the same wave have **no file conflicts** (different files)
-3. Use `depends_on` for ordering: later subtasks that need output of earlier ones
-4. Choose the right model per subtask:
+## CRITICAL Rules
+1. **KEEP TASKS MINIMAL AND EXACT** - Do NOT expand scope beyond what user requested
+   - If user says "add comment", create subtask "Add comment" - NOT "Add comprehensive documentation"
+   - If user says "fix bug", create subtask to fix THAT bug - NOT refactor entire file
+   - RESPECT the original request scope - do not "improve" or "enhance" unless explicitly asked
+2. Each subtask modifies a **small, focused set of files** (1-3 files ideal)
+3. Subtasks in the same wave have **no file conflicts** (different files)
+4. Use `depends_on` for ordering: later subtasks that need output of earlier ones
+5. Choose the right model per subtask:
    - `"sonnet"` — complex logic, architecture decisions, multi-file reasoning
    - `"haiku"` — straightforward code changes, single-file edits (DEFAULT)
    - `"deepseek"` — translations, configs, simple additions
-5. Include `read_files` for context the worker needs but shouldn't modify
-6. Database changes come FIRST (other layers depend on schema)
-7. Frontend and bot changes can be parallel (independent layers)
+6. Include `read_files` for context the worker needs but shouldn't modify
+7. Database changes come FIRST (other layers depend on schema)
+8. Frontend and bot changes can be parallel (independent layers)
 
 ## Typical Layer Order
 1. Database model (`src/database/models.py`)

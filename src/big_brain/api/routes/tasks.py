@@ -37,29 +37,28 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
     # Create run_id and initial state
     run_id = str(uuid4())
     initial_state = create_initial_state(task_create.description)
-    
-    # Store in app state
-    request.app.state.runs[run_id] = initial_state
+
+    # Track run_id (checkpointer handles state)
+    request.app.state.runs[run_id] = True
     logger.info(f"Created task {run_id}: {task_create.description}")
-    
+
     # Start graph execution in background
     async def run_graph() -> None:
-        """Execute graph and update state."""
+        """Execute graph and update state via checkpointer."""
+        logger.info(f"[DEBUG] Starting graph execution for task {run_id}")
         try:
             config = {"configurable": {"thread_id": run_id}}
+            logger.info(f"[DEBUG] About to invoke graph for task {run_id}")
             result = await request.app.state.graph.ainvoke(initial_state, config)
-            request.app.state.runs[run_id] = result
-            logger.info(f"Task {run_id} completed successfully")
+            logger.info(f"[DEBUG] Graph ainvoke completed for task {run_id}")
+            logger.info(f"Task {run_id} completed successfully with status: {result.get('status')}")
         except Exception as e:
             logger.error(f"Task {run_id} failed: {e}", exc_info=True)
-            # Update state with error and FAILED status
-            current_state = request.app.state.runs.get(run_id, initial_state)
-            current_state["status"] = TaskStatus.FAILED
-            current_state["messages"] = current_state.get("messages", []) + [f"Error: {str(e)}"]
-            request.app.state.runs[run_id] = current_state
-    
+
     # Create background task
+    logger.info(f"[DEBUG] Creating background task for {run_id}")
     asyncio.create_task(run_graph())
+    logger.info(f"[DEBUG] Background task created for {run_id}")
     
     # Return initial response
     return TaskResponse(
@@ -69,6 +68,7 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
         subtasks=initial_state["subtasks"],
         waves=initial_state["waves"],
         results=initial_state["results"],
+        phase_metrics=initial_state["phase_metrics"],
         validation_errors=initial_state["validation_errors"],
         retry_count=initial_state["retry_count"],
         status=initial_state["status"],
@@ -79,35 +79,49 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
 @router.get("/{run_id}", response_model=TaskResponse)
 async def get_task_status(run_id: str, request: Request) -> TaskResponse:
     """Get current status of a task.
-    
+
     Args:
         run_id: Unique task run identifier
         request: FastAPI request object for accessing app state
-        
+
     Returns:
-        TaskResponse with current state
-        
+        TaskResponse with current state from checkpointer
+
     Raises:
         HTTPException: If task not found
     """
+    # Check if task exists in tracked runs
     if run_id not in request.app.state.runs:
-        logger.warning(f"Task {run_id} not found")
+        logger.warning(f"Task {run_id} not found in tracked runs")
         raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
-    
-    state = request.app.state.runs[run_id]
-    
-    return TaskResponse(
-        run_id=run_id,
-        task_description=state["task_description"],
-        context=state["context"],
-        subtasks=state["subtasks"],
-        waves=state["waves"],
-        results=state["results"],
-        validation_errors=state["validation_errors"],
-        retry_count=state["retry_count"],
-        status=state["status"],
-        messages=state["messages"],
-    )
+
+    # Get current state from checkpointer
+    try:
+        config = {"configurable": {"thread_id": run_id}}
+        snapshot = await request.app.state.graph.aget_state(config)
+
+        if snapshot is None or snapshot.values is None:
+            logger.warning(f"No state found in checkpointer for task {run_id}")
+            raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+
+        state = snapshot.values
+
+        return TaskResponse(
+            run_id=run_id,
+            task_description=state["task_description"],
+            context=state["context"],
+            subtasks=state["subtasks"],
+            waves=state["waves"],
+            results=state["results"],
+            phase_metrics=state["phase_metrics"],
+            validation_errors=state["validation_errors"],
+            retry_count=state["retry_count"],
+            status=state["status"],
+            messages=state["messages"],
+        )
+    except Exception as e:
+        logger.error(f"Failed to get state for task {run_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve task state: {str(e)}")
 
 
 @router.delete("/{run_id}")

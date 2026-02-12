@@ -11,18 +11,68 @@ router = APIRouter(prefix="/stats", tags=["stats"])
 
 @router.get("", response_model=StatsResponse)
 async def get_stats(request: Request):
-    """Get aggregated statistics across all runs."""
-    runs: dict = request.app.state.runs
-    total = len(runs)
-    successful = sum(1 for s in runs.values() if s["status"] == TaskStatus.DONE)
-    failed = sum(1 for s in runs.values() if s["status"] == TaskStatus.FAILED)
-
+    """Retrieve aggregated statistics for all orchestration runs.
+    
+    This endpoint collects and aggregates metrics across all runs stored in the checkpointer,
+    including success/failure rates, total costs, and average execution durations.
+    
+    Args:
+        request: FastAPI Request object containing application state with:
+            - app.state.runs: Dictionary of run IDs
+            - app.state.graph: LangGraph instance for accessing run states
+    
+    Returns:
+        StatsResponse: Aggregated statistics containing:
+            - total_runs: Total number of runs processed
+            - successful: Count of runs with TaskStatus.DONE
+            - failed: Count of runs with TaskStatus.FAILED
+            - total_cost: Sum of all execution costs (from WorkerResult.cost)
+            - avg_duration: Average execution duration across all runs (seconds)
+    
+    Notes:
+        - Skips runs that cannot be loaded (e.g., corrupted state)
+        - Only includes runs with valid state snapshots
+        - Averages are calculated only from runs with duration data
+        - Costs are summed from all WorkerResult.cost values
+    
+    Example:
+        {
+            "total_runs": 42,
+            "successful": 35,
+            "failed": 7,
+            "total_cost": 12.45,
+            "avg_duration": 23.7
+        }
+    """
+    run_ids = request.app.state.runs.keys()
+    total = 0
+    successful = 0
+    failed = 0
     total_cost = 0.0
     all_durations: list[float] = []
-    for state in runs.values():
-        for result in state.get("results", {}).values():
-            total_cost += result.get("cost", 0)
-            all_durations.append(result.get("duration", 0))
+
+    for run_id in run_ids:
+        try:
+            config = {"configurable": {"thread_id": run_id}}
+            snapshot = await request.app.state.graph.aget_state(config)
+
+            if snapshot is None or snapshot.values is None:
+                continue
+
+            state = snapshot.values
+            total += 1
+
+            if state["status"] == TaskStatus.DONE:
+                successful += 1
+            elif state["status"] == TaskStatus.FAILED:
+                failed += 1
+
+            for result in state.get("results", {}).values():
+                total_cost += result.get("cost", 0)
+                all_durations.append(result.get("duration", 0))
+        except Exception:
+            # Skip runs that can't be loaded
+            continue
 
     avg_duration = sum(all_durations) / len(all_durations) if all_durations else 0.0
 

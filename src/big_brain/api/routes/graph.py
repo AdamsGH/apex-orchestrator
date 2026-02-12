@@ -85,10 +85,20 @@ async def get_graph():
 @router.get("/{run_id}", response_model=GraphResponse)
 async def get_graph_with_run(run_id: str, request: Request):
     """Get orchestrator graph with current node highlighted for a specific run."""
-    runs: dict = request.app.state.runs
-    if run_id not in runs:
+    if run_id not in request.app.state.runs:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
-    state = runs[run_id]
-    current = STATUS_TO_NODE.get(state["status"])
-    return GraphResponse(nodes=GRAPH_NODES, edges=GRAPH_EDGES, current_node=current)
+    try:
+        config = {"configurable": {"thread_id": run_id}}
+        snapshot = await request.app.state.graph.aget_state(config)
+
+        if snapshot is None or snapshot.values is None:
+            raise HTTPException(status_code=404, detail=f"Run state not found for {run_id}")
+
+        state = snapshot.values
+        current = STATUS_TO_NODE.get(state["status"])
+        return GraphResponse(nodes=GRAPH_NODES, edges=GRAPH_EDGES, current_node=current)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve graph state: {str(e)}")

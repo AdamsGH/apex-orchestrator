@@ -36,6 +36,9 @@ async def worker_node(state: dict) -> dict:
 
     logger.info("Worker node starting subtask %d: %s", subtask_id, description[:60])
 
+    # Add progress message BEFORE starting worker
+    start_msg = f"[Subtask {subtask_id}] Starting worker execution: {description[:80]}..."
+
     # Workspace may be overridden by a worktree path set in execute_node
     workspace_path = subtask.get("worktree_path")
 
@@ -43,6 +46,8 @@ async def worker_node(state: dict) -> dict:
         subtask=subtask,
         workspace_path=workspace_path,
     )
+
+    # Worker completed - log_msg will be added below
 
     # Log message
     if result["success"]:
@@ -62,5 +67,5 @@ async def worker_node(state: dict) -> dict:
 
     return {
         "results": {subtask_id: result},
-        "messages": [log_msg],
+        "messages": [start_msg, log_msg],
     }

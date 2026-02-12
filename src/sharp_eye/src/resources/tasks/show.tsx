@@ -1,6 +1,7 @@
-import { useShow } from "@refinedev/core";
+import { useShow, useDelete } from "@refinedev/core";
 import { Show } from "@refinedev/antd";
-import { Descriptions, Tabs, Button, Typography } from "antd";
+import { Descriptions, Tabs, Button, Typography, message, Popconfirm } from "antd";
+import { StopOutlined } from "@ant-design/icons";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
@@ -25,12 +26,57 @@ interface TaskData {
 }
 
 export const TaskShow: React.FC = () => {
-  const { query } = useShow({ resource: "tasks" });
+  const { query } = useShow({
+    resource: "tasks",
+    queryOptions: {
+      refetchInterval: 1000, // Auto-refresh every second while viewing
+    },
+  });
+  const { mutate: deleteTask } = useDelete();
+
   const task = query?.data?.data as TaskData | undefined;
   const isRunning = task?.status && !["done", "failed"].includes(task.status);
 
+  const handleCancel = () => {
+    if (!task?.run_id) return;
+
+    deleteTask(
+      {
+        resource: "tasks",
+        id: task.run_id,
+      },
+      {
+        onSuccess: () => {
+          message.success("Task cancellation requested");
+        },
+        onError: () => {
+          message.error("Failed to cancel task");
+        },
+      }
+    );
+  };
+
   return (
-    <Show>
+    <Show
+      headerButtons={({ defaultButtons }) => (
+        <>
+          {defaultButtons}
+          {isRunning && (
+            <Popconfirm
+              title="Cancel this task?"
+              description="This will request cancellation. The task may not stop immediately."
+              onConfirm={handleCancel}
+              okText="Yes"
+              cancelText="No"
+            >
+              <Button danger icon={<StopOutlined />}>
+                Cancel Task
+              </Button>
+            </Popconfirm>
+          )}
+        </>
+      )}
+    >
       <Descriptions bordered column={2} size="small">
         <Descriptions.Item label="Run ID">
           <Typography.Text copyable>{task?.run_id}</Typography.Text>

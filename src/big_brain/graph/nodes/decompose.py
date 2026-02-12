@@ -1,10 +1,23 @@
-"""APEX Node: decompose — break task into subtasks."""
+"""APEX Node: decompose — break task into subtasks.
+
+The task decomposition process involves:
+1. Preparing input prompt with task description and gathered context
+2. Calling an LLM (via LiteLLM) to analyze the task and produce structured output
+3. Processing the LLM response to create subtasks with dependencies
+4. Organizing subtasks into execution waves (parallelizable groups)
+5. Converting the structured output into SubTask TypedDicts for workflow execution
+
+The process ensures complex tasks are broken down into manageable, ordered subtasks
+that can be optimally scheduled considering dependencies and parallelism.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +25,8 @@ import litellm
 from pydantic import BaseModel, Field
 
 from big_brain.config import config
-from big_brain.graph.state import OrchestratorState, SubTask, SubTaskStatus, TaskStatus
+from big_brain.graph.state import OrchestratorState, PhaseMetrics, SubTask, SubTaskStatus, TaskStatus
+from big_brain.utils.cost_tracking import track_llm_cost
 from big_brain.workers.routing import get_orchestrator_model, litellm_model
 
 
@@ -67,37 +81,41 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
         - messages: Updated message log
     """
     logger.info("DECOMPOSE node started")
-    
+    start_time = time.time()
+
     try:
         # Read decompose prompt
         prompt_path = config.prompts_dir / "decompose.md"
-        
+
         if not prompt_path.exists():
             logger.warning(f"Decompose prompt not found at {prompt_path}, using default prompt")
             prompt_template = _get_default_decompose_prompt()
         else:
             with open(prompt_path, "r", encoding="utf-8") as f:
                 prompt_template = f.read()
-        
+
         logger.debug(f"Loaded decompose prompt from {prompt_path}")
-        
+
         # Format prompt with context
         context_str = _format_context(state["context"])
-        
+
         prompt = prompt_template.format(
             task_description=state["task_description"],
             context=context_str
         )
-        
+
         logger.debug(f"Formatted prompt length: {len(prompt)} characters")
-        
+
         # Call LLM via LiteLLM with JSON response format
         if not config.models.api_key:
             raise ValueError("OPENROUTER_API_KEY environment variable not set")
 
         model = litellm_model(get_orchestrator_model())
+        model_name = get_orchestrator_model()
         logger.debug("Calling LiteLLM model: %s", model)
 
+        # Track LLM costs during decomposition
+        # Note: litellm.success_callback doesn't work with acompletion, so we extract metrics directly
         llm_response = await litellm.acompletion(
             model=model,
             messages=[{"role": "user", "content": prompt}],
@@ -105,9 +123,35 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             api_base=config.models.base_url,
             temperature=0,
             timeout=60,
-            response_format={"type": "json_object"},
-            drop_params=config.litellm.drop_params,
+            # response_format={"type": "json_object"},  # Disabled - causes 403 with Anthropic via OpenRouter
+            drop_params=True,  # Drop unsupported params instead of erroring
         )
+
+        # Extract metrics directly from response (success_callback doesn't work with acompletion)
+        usage = llm_response.usage if hasattr(llm_response, 'usage') else None
+        if usage:
+            prompt_tokens = getattr(usage, 'prompt_tokens', 0)
+            completion_tokens = getattr(usage, 'completion_tokens', 0)
+            total_tokens = prompt_tokens + completion_tokens
+
+            # Calculate cost
+            try:
+                cost = litellm.completion_cost(completion_response=llm_response)
+            except Exception:
+                cost = 0.0
+
+            metrics = {
+                "total_tokens": total_tokens,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_cost": cost,
+                "call_count": 1,
+                "model_calls": {model_name: 1},
+            }
+            logger.info(f"Decompose metrics: tokens={total_tokens} [{prompt_tokens}+{completion_tokens}], cost=${cost:.4f}")
+        else:
+            logger.warning("No usage data in decompose response")
+            metrics = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_cost": 0.0, "call_count": 0, "model_calls": {}}
 
         raw_content = llm_response.choices[0].message.content
 
@@ -161,12 +205,26 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             subtasks.append(subtask)
             logger.debug(f"Created subtask {subtask['id']}: {subtask['description'][:50]}...")
         
-        message = f"Task decomposed into {len(subtasks)} subtasks across {len(response.waves)} waves"
+        duration = time.time() - start_time
+
+        # Create phase metrics
+        phase_metric: PhaseMetrics = {
+            "tokens_used": metrics["total_tokens"],
+            "prompt_tokens": metrics["prompt_tokens"],
+            "completion_tokens": metrics["completion_tokens"],
+            "cost": metrics["total_cost"],
+            "duration": duration,
+            "model": model_name,
+            "call_count": metrics["call_count"],
+        }
+
+        message = f"Task decomposed into {len(subtasks)} subtasks across {len(response.waves)} waves (tokens={metrics['total_tokens']}, cost=${metrics['total_cost']:.4f})"
         logger.info(message)
-        
+
         return {
             "subtasks": subtasks,
             "waves": response.waves,
+            "phase_metrics": {"decompose": phase_metric},
             "status": TaskStatus.REVIEWING,
             "messages": [message]
         }

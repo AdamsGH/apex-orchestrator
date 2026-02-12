@@ -7,6 +7,7 @@ import logging
 import re
 from pathlib import Path
 
+from big_brain.config import config
 from big_brain.graph.state import OrchestratorState, TaskStatus
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ async def commit_node(state: OrchestratorState) -> dict:
             branch_name,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
         )
         _, _ = await result.communicate()
         branch_exists = result.returncode == 0
@@ -73,6 +75,7 @@ async def commit_node(state: OrchestratorState) -> dict:
                 branch_name,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                cwd=config.workspace_root,
             )
         else:
             messages.append(f"Creating new branch {branch_name}...")
@@ -83,6 +86,7 @@ async def commit_node(state: OrchestratorState) -> dict:
                 branch_name,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                cwd=config.workspace_root,
             )
         
         stdout, stderr = await result.communicate()
@@ -105,6 +109,7 @@ async def commit_node(state: OrchestratorState) -> dict:
             *changed_files,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
         )
         stdout, stderr = await result.communicate()
         if result.returncode != 0:
@@ -121,7 +126,7 @@ async def commit_node(state: OrchestratorState) -> dict:
         # Create commit
         commit_message = f"feat(apex): {state['task_description']}"
         messages.append(f"Creating commit: {commit_message}")
-        
+
         result = await asyncio.create_subprocess_exec(
             "git",
             "commit",
@@ -129,6 +134,7 @@ async def commit_node(state: OrchestratorState) -> dict:
             commit_message,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
         )
         stdout, stderr = await result.communicate()
         if result.returncode != 0:
