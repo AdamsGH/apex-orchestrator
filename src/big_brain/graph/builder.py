@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
-from pathlib import Path
 from typing import Literal
 
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from big_brain.config import config
 from big_brain.graph.nodes.analyze import analyze_node
 from big_brain.graph.nodes.commit import commit_node
 from big_brain.graph.nodes.decompose import decompose_node
@@ -23,7 +19,7 @@ from big_brain.graph.state import OrchestratorState, TaskStatus
 logger = logging.getLogger(__name__)
 
 
-def build_graph(*, dry_run: bool = False) -> StateGraph:
+def build_graph(checkpointer=None, *, dry_run: bool = False) -> StateGraph:
     """Build LangGraph StateGraph for APEX orchestrator.
     
     Constructs a graph with the following flow:
@@ -46,7 +42,7 @@ def build_graph(*, dry_run: bool = False) -> StateGraph:
       └─ END (fail)
     
     Returns:
-        Compiled StateGraph with SqliteSaver checkpointer
+        Compiled StateGraph with AsyncSqliteSaver checkpointer
         
     Example:
         >>> graph = build_graph()
@@ -118,17 +114,14 @@ def build_graph(*, dry_run: bool = False) -> StateGraph:
     
     logger.debug("Added edges to graph")
 
-    # Compile with SQLite checkpointer for persistence
-    db_path = Path(config.checkpointer_db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    logger.debug(f"Using SQLite checkpointer at: {db_path}")
+    # Use provided checkpointer (created in lifespan)
+    if checkpointer is None:
+        logger.warning("No checkpointer provided, graph will not persist state")
+        compile_kwargs: dict = {}
+    else:
+        logger.debug(f"Using provided checkpointer: {type(checkpointer).__name__}")
+        compile_kwargs: dict = {"checkpointer": checkpointer}
 
-    # Create SQLite connection with thread safety disabled (handled by LangGraph)
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
-    checkpointer = SqliteSaver(conn)
-    logger.debug(f"Created SqliteSaver checkpointer with database: {db_path}")
-
-    compile_kwargs: dict = {"checkpointer": checkpointer}
     if dry_run:
         compile_kwargs["interrupt_after"] = ["decompose"]
         logger.debug(f"Setting interrupt_after: {compile_kwargs['interrupt_after']} for dry-run mode")
@@ -138,7 +131,8 @@ def build_graph(*, dry_run: bool = False) -> StateGraph:
     logger.debug(f"Compiling graph with parameters: {compile_kwargs}")
     compiled_graph = graph.compile(**compile_kwargs)
 
-    logger.info(f"Graph compiled successfully with SqliteSaver checkpointer (db={db_path})")
+    checkpointer_info = type(checkpointer).__name__ if checkpointer else "None"
+    logger.info(f"Graph compiled successfully (checkpointer={checkpointer_info})")
 
     return compiled_graph
 

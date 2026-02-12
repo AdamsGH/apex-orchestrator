@@ -135,6 +135,21 @@ async def get_graph_with_run(run_id: str, request: Request):
                     "model": metrics.get("model", ""),
                 }
 
+            # Add completion status for committing node
+            if node.id == "committing":
+                if state["status"] == TaskStatus.DONE:
+                    node_dict["data"]["completion"] = "success"
+                    # Extract branch name from messages
+                    messages = state.get("messages", [])
+                    for msg in messages:
+                        if msg.startswith("Branch: "):
+                            node_dict["data"]["branch"] = msg.replace("Branch: ", "")
+                            break
+                elif state["status"] == TaskStatus.FAILED:
+                    node_dict["data"]["completion"] = "failed"
+                elif state["status"] == TaskStatus.CANCELLED:
+                    node_dict["data"]["completion"] = "cancelled"
+
             enriched_nodes.append(GraphNode(**node_dict))
 
         # Add worker nodes if in executing phase

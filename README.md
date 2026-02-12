@@ -68,7 +68,7 @@ START → analyze → decompose → execute → worker(s) → validate → commi
 | Worker execution | OpenHands SDK (`openhands-sdk` + `openhands-aci`) |
 | LLM abstraction | LiteLLM (unified API for 100+ providers) |
 | Model routing | RouteLLM (automatic strong/weak model selection) |
-| Embeddings | sentence-transformers (`all-MiniLM-L6-v2`, local) |
+| Embeddings | FastEmbed (`sentence-transformers/all-MiniLM-L6-v2`, ONNX) |
 | Vector DB | Qdrant (code, docs, history collections) |
 | API | FastAPI (REST + SSE streaming) |
 | UI | React 19, Refine, Ant Design, React Flow |
@@ -172,7 +172,7 @@ All configuration is via environment variables with sensible defaults:
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant server URL |
 | `MCP_SERVER_URL` | `http://localhost:3000` | MCP server URL |
 | `WORKSPACE_ROOT` | `/workspace` | Workspace root path |
-| `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Sentence-transformers model |
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | FastEmbed model (384 dimensions) |
 
 ## Project Structure
 

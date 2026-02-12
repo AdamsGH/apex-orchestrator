@@ -171,9 +171,9 @@ class ApexConfig(BaseModel):
 
     embedding_model: str = Field(
         default_factory=lambda: os.getenv(
-            "EMBEDDING_MODEL", "all-MiniLM-L6-v2"
+            "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
         ),
-        description="Sentence-transformers model for RAG embeddings",
+        description="FastEmbed model for RAG embeddings (384 dimensions)",
     )
 
     checkpointer_db_path: str = Field(

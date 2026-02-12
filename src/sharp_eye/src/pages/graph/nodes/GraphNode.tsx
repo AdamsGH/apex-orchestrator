@@ -1,9 +1,13 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Card, Space, Typography, Tag } from "antd";
+import { Card, Space, Typography, Tag, Divider } from "antd";
 import {
   DollarOutlined,
   ClockCircleOutlined,
   ThunderboltOutlined,
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  StopOutlined,
+  BranchesOutlined,
 } from "@ant-design/icons";
 import { StatusTag } from "../../../components/StatusTag";
 
@@ -21,6 +25,8 @@ interface GraphNodeData {
     model?: string;
   };
   subtask?: string;
+  completion?: "success" | "failed" | "cancelled";
+  branch?: string;
   [key: string]: unknown;
 }
 
@@ -29,6 +35,26 @@ export const GraphNode: React.FC<NodeProps> = ({ data }) => {
   const isWorker = d.type === "worker";
   const metrics = d.metrics;
 
+  // Determine border color based on completion status
+  let borderColor = "#333";
+  let backgroundColor = "#1a1a1a";
+
+  if (d.isCurrent) {
+    borderColor = "#1677ff";
+    backgroundColor = "#111d2c";
+  } else if (d.completion === "success") {
+    borderColor = "#52c41a";
+    backgroundColor = "#0d1f0d";
+  } else if (d.completion === "failed") {
+    borderColor = "#ff4d4f";
+    backgroundColor = "#1f0d0d";
+  } else if (d.completion === "cancelled") {
+    borderColor = "#faad14";
+    backgroundColor = "#1f1a0d";
+  } else if (isWorker) {
+    backgroundColor = "#0f1419";
+  }
+
   return (
     <div>
       <Handle type="target" position={Position.Left} />
@@ -36,8 +62,8 @@ export const GraphNode: React.FC<NodeProps> = ({ data }) => {
         size="small"
         style={{
           minWidth: isWorker ? 180 : 160,
-          border: d.isCurrent ? "2px solid #1677ff" : "1px solid #333",
-          background: d.isCurrent ? "#111d2c" : isWorker ? "#0f1419" : "#1a1a1a",
+          border: `2px solid ${borderColor}`,
+          background: backgroundColor,
           cursor: "pointer",
         }}
         styles={{ body: { padding: "8px 12px" } }}
@@ -118,6 +144,90 @@ export const GraphNode: React.FC<NodeProps> = ({ data }) => {
             >
               {d.subtask}
             </div>
+          )}
+
+          {/* Completion status for committing node */}
+          {d.completion && (
+            <>
+              <Divider style={{ margin: "8px 0" }} />
+              <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                {d.completion === "success" && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      color: "#52c41a",
+                    }}
+                  >
+                    <CheckCircleOutlined />
+                    <Text style={{ fontSize: 12, color: "#52c41a" }}>
+                      Committed
+                    </Text>
+                  </div>
+                )}
+
+                {d.completion === "failed" && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      color: "#ff4d4f",
+                    }}
+                  >
+                    <CloseCircleOutlined />
+                    <Text style={{ fontSize: 12, color: "#ff4d4f" }}>
+                      Failed
+                    </Text>
+                  </div>
+                )}
+
+                {d.completion === "cancelled" && (
+                  <div
+                    style={{
+                      fontSize: 12,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      color: "#faad14",
+                    }}
+                  >
+                    <StopOutlined />
+                    <Text style={{ fontSize: 12, color: "#faad14" }}>
+                      Cancelled
+                    </Text>
+                  </div>
+                )}
+
+                {/* Branch name for successful commits */}
+                {d.branch && d.completion === "success" && (
+                  <div
+                    style={{
+                      fontSize: 10,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 4,
+                      color: "#1677ff",
+                    }}
+                  >
+                    <BranchesOutlined style={{ fontSize: 10 }} />
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        color: "#1677ff",
+                        fontFamily: "monospace",
+                      }}
+                      ellipsis={{ tooltip: d.branch }}
+                    >
+                      {d.branch}
+                    </Text>
+                  </div>
+                )}
+              </Space>
+            </>
           )}
         </div>
       </Card>

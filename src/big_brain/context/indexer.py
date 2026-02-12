@@ -1,4 +1,4 @@
-"""Codebase indexer for Context Engine — with sentence-transformers embeddings."""
+"""Codebase indexer for Context Engine — with FastEmbed embeddings."""
 
 import ast
 import hashlib
@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 
 from .rag import QdrantRAG
 
@@ -26,7 +26,7 @@ class CodebaseIndexer:
         rag: QdrantRAG,
         chunk_size: int = 1000,
         overlap: int = 200,
-        embedding_model: str = "all-MiniLM-L6-v2",
+        embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
     ) -> None:
         """Initialize codebase indexer.
 
@@ -35,13 +35,13 @@ class CodebaseIndexer:
             rag: QdrantRAG client for vector operations
             chunk_size: Size of text chunks in characters
             overlap: Overlap between chunks in characters
-            embedding_model: Sentence-transformers model name for embeddings
+            embedding_model: FastEmbed model name for embeddings
         """
         self.workspace_root = Path(workspace_root)
         self.rag = rag
         self.chunk_size = chunk_size
         self.overlap = overlap
-        self._embedder = SentenceTransformer(embedding_model)
+        self._embedder = TextEmbedding(model_name=embedding_model)
         logger.info("Loaded embedding model: %s", embedding_model)
         
         # Directories to exclude from indexing
@@ -70,13 +70,15 @@ class CodebaseIndexer:
     
     def _embed(self, text: str) -> list[float]:
         """Compute embedding vector for a text string."""
-        return self._embedder.encode(text).tolist()
+        # FastEmbed returns a generator, convert to list and get first result
+        return list(next(self._embedder.embed([text])))
 
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         """Batch-encode a list of texts into embedding vectors."""
         if not texts:
             return []
-        return self._embedder.encode(texts, show_progress_bar=True, batch_size=64).tolist()
+        # FastEmbed returns a generator of numpy arrays, convert to list of lists
+        return [list(embedding) for embedding in self._embedder.embed(texts)]
 
     async def index_python_files(self) -> int:
         """Index Python source files with batch embedding."""

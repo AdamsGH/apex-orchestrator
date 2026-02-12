@@ -5,29 +5,31 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 
 from big_brain.config import config
-from big_brain.graph.state import OrchestratorState, TaskStatus
+from big_brain.graph.state import OrchestratorState, PhaseMetrics, TaskStatus
 
 logger = logging.getLogger(__name__)
 
 
 async def commit_node(state: OrchestratorState) -> dict:
     """Create git commit with all changes.
-    
+
     Steps:
     1. Slugify task description for branch name
     2. Create or checkout branch apex/{slug}
     3. Stage all changed files
     4. Create commit with task description
-    
+
     Args:
         state: Current orchestrator state with results
-        
+
     Returns:
-        Dict with status='done', messages with commit info
+        Dict with status='done', messages with commit info, phase_metrics
     """
+    start_time = time.time()
     messages: list[str] = ["Starting commit phase..."]
     
     # Collect all changed files
@@ -39,9 +41,20 @@ async def commit_node(state: OrchestratorState) -> dict:
     
     if not changed_files:
         messages.append("⚠️ No files to commit")
+        duration = time.time() - start_time
+        phase_metric: PhaseMetrics = {
+            "tokens_used": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cost": 0.0,
+            "duration": duration,
+            "model": "",
+            "call_count": 0,
+        }
         return {
             "status": TaskStatus.DONE,
             "messages": messages,
+            "phase_metrics": {"commit": phase_metric},
         }
     
     messages.append(f"Committing {len(changed_files)} files...")
@@ -149,10 +162,22 @@ async def commit_node(state: OrchestratorState) -> dict:
         commit_output = stdout.decode().strip()
         messages.append(f"✅ Committed: {commit_output}")
         messages.append(f"✅ All changes committed to branch {branch_name}")
-        
+
+        duration = time.time() - start_time
+        phase_metric: PhaseMetrics = {
+            "tokens_used": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cost": 0.0,
+            "duration": duration,
+            "model": "",
+            "call_count": 0,
+        }
+
         return {
             "status": TaskStatus.DONE,
             "messages": messages,
+            "phase_metrics": {"commit": phase_metric},
         }
     
     except Exception as e:

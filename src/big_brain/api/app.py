@@ -4,12 +4,15 @@ from __future__ import annotations
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from big_brain.api.routes import graph, runs, skills, stats, stream, tasks
+from big_brain.config import config
 from big_brain.graph.builder import build_graph
 from big_brain.utils.cost_tracking import register_litellm_callback
 
@@ -38,10 +41,35 @@ async def lifespan(app: FastAPI):
     register_litellm_callback()
     logger.info("LiteLLM cost tracking callback registered")
 
-    app.state.graph = build_graph()
-    app.state.runs = {}
-    logger.info("LangGraph compiled and ready")
-    yield
+    # Initialize AsyncSqliteSaver for persistent checkpointing
+    db_path = config.checkpointer_db_path
+    logger.info(f"Initializing AsyncSqliteSaver at {db_path}")
+
+    async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+        # Build graph with checkpointer
+        app.state.graph = build_graph(checkpointer=checkpointer)
+        app.state.runs = {}
+        logger.info("LangGraph compiled and ready with persistent checkpointing")
+
+        # Restore run_id list from checkpointer history
+        try:
+            # Get all threads from checkpointer (config=None means all threads)
+            all_states = checkpointer.alist(config=None)
+            restored_count = 0
+            seen_threads = set()
+            async for checkpoint_tuple in all_states:
+                thread_id = checkpoint_tuple.config["configurable"]["thread_id"]
+                if thread_id not in seen_threads:
+                    app.state.runs[thread_id] = True
+                    seen_threads.add(thread_id)
+                    restored_count += 1
+            logger.info(f"Restored {restored_count} tasks from checkpointer history")
+        except Exception as e:
+            logger.warning(f"Failed to restore tasks from checkpointer: {e}")
+
+        yield
+
+        # Cleanup happens automatically via async context manager
 
 
 app = FastAPI(
