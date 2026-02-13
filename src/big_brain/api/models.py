@@ -157,6 +157,71 @@ class StreamEvent(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
 
 
+# Git Management Models
+
+class GitFileChangeResponse(BaseModel):
+    """Response model for a single changed file."""
+    path: str = Field(..., description="Relative path to file from workspace root")
+    status: str = Field(..., description="File status: modified, added, deleted, renamed")
+    additions: int = Field(default=0, description="Number of lines added")
+    deletions: int = Field(default=0, description="Number of lines deleted")
+    binary: bool = Field(default=False, description="Whether file is binary")
+    old_path: Optional[str] = Field(None, description="Original path for renamed files")
+
+
+class GitStatusResponse(BaseModel):
+    """Response model for git status."""
+    current_branch: str = Field(..., description="Current git branch name")
+    changed_files: list[GitFileChangeResponse] = Field(default_factory=list, description="List of changed files with stats")
+    staged_files: list[str] = Field(default_factory=list, description="List of staged file paths")
+    unstaged_files: list[str] = Field(default_factory=list, description="List of unstaged file paths")
+    untracked_files: list[str] = Field(default_factory=list, description="List of untracked file paths")
+    ahead: int = Field(default=0, description="Number of commits ahead of remote")
+    behind: int = Field(default=0, description="Number of commits behind remote")
+
+
+class GitDiffResponse(BaseModel):
+    """Response model for file diff."""
+    file_path: str = Field(..., description="Relative path to file")
+    diff: str = Field(..., description="Unified diff output")
+    old_content: Optional[str] = Field(None, description="Full old file content")
+    new_content: Optional[str] = Field(None, description="Full new file content")
+    additions: int = Field(default=0, description="Number of lines added")
+    deletions: int = Field(default=0, description="Number of lines deleted")
+
+
+class GitBranchResponse(BaseModel):
+    """Response model for a git branch."""
+    name: str = Field(..., description="Branch name")
+    current: bool = Field(..., description="Whether this is the current branch")
+    commit_hash: str = Field(..., description="Short commit hash")
+    commit_message: str = Field(..., description="Latest commit message")
+    commit_date: str = Field(..., description="Latest commit date (ISO format)")
+    author: str = Field(..., description="Latest commit author")
+    is_apex_branch: bool = Field(..., description="Whether branch starts with 'apex/'")
+
+
+class GitCommitResponse(BaseModel):
+    """Response model for a git commit."""
+    hash: str = Field(..., description="Full commit hash")
+    short_hash: str = Field(..., description="Short commit hash (7 chars)")
+    message: str = Field(..., description="Commit message")
+    author: str = Field(..., description="Commit author")
+    date: str = Field(..., description="Commit date (ISO format)")
+    files_changed: int = Field(default=0, description="Number of files changed")
+    insertions: int = Field(default=0, description="Number of insertions")
+    deletions: int = Field(default=0, description="Number of deletions")
+
+
+class GitStashEntry(BaseModel):
+    """Response model for git stash entry."""
+    index: int = Field(..., description="Stash index (0 is most recent)")
+    name: str = Field(..., description="Stash reference name (e.g. stash@{0})")
+    message: str = Field(..., description="Stash message")
+    branch: str = Field(..., description="Branch where stash was created")
+    date: str = Field(..., description="Stash creation date")
+
+
 # Review/Edit Models
 
 class SubTaskUpdateRequest(BaseModel):

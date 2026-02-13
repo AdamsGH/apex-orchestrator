@@ -9,6 +9,7 @@ import {
   FileTextOutlined,
   ApartmentOutlined,
   ApiOutlined,
+  BranchesOutlined,
 } from "@ant-design/icons";
 
 import "@refinedev/antd/dist/reset.css";
@@ -19,6 +20,7 @@ import { liveProvider } from "./providers/live-provider";
 import { DashboardPage } from "./pages/dashboard";
 import { GraphPage } from "./pages/graph";
 import { ApiDocsPage } from "./pages/api-docs";
+import { GitChangesPage } from "./pages/git-changes";
 import { TaskList } from "./resources/tasks/list";
 import { TaskCreate } from "./resources/tasks/create";
 import { TaskShow } from "./resources/tasks/show";
@@ -58,6 +60,11 @@ function AppContent() {
           meta: { icon: <ApartmentOutlined /> },
         },
         {
+          name: "git-changes",
+          list: "/git-changes",
+          meta: { icon: <BranchesOutlined />, label: "Git Changes" },
+        },
+        {
           name: "api-docs",
           list: "/api-docs",
           meta: { icon: <ApiOutlined />, label: "API Docs" },
@@ -90,6 +97,7 @@ function AppContent() {
           <Route path="/skills" element={<SkillList />} />
           <Route path="/graph" element={<GraphPage />} />
           <Route path="/graph/:runId" element={<GraphPage />} />
+          <Route path="/git-changes" element={<GitChangesPage />} />
           <Route path="/api-docs" element={<ApiDocsPage />} />
         </Route>
       </Routes>
