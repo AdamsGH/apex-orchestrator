@@ -79,7 +79,6 @@ export const useReviewState = (
             },
             {
               onSuccess: (response: any) => {
-                console.log("Update subtask onSuccess - calling invalidate");
                 invalidate({ resource: "graph", invalidates: ["list"] });
                 resolve(response);
               },
@@ -99,11 +98,6 @@ export const useReviewState = (
             },
             {
               onSuccess: (response: any) => {
-                console.log("Create subtask success - full response:", response);
-                console.log("Create subtask success - response.data:", response?.data);
-                console.log("Create subtask success - response.data.id:", response?.data?.id);
-                console.log("Create subtask success - response.id:", response?.id);
-                console.log("Create subtask success - response keys:", Object.keys(response || {}));
                 resolve(response);
               },
               onError: (error: any) => {
@@ -122,9 +116,7 @@ export const useReviewState = (
             },
             {
               onSuccess: (response: any) => {
-                console.log("Delete subtask success:", response);
                 if (runId) {
-                  console.log("Delete subtask onSuccess - calling invalidate");
                   invalidate({ resource: "graph", invalidates: ["list"] });
                 }
                 resolve(response);
@@ -145,9 +137,7 @@ export const useReviewState = (
             },
             {
               onSuccess: (response: any) => {
-                console.log("Update waves success:", response);
                 if (runId) {
-                  console.log("Update waves onSuccess - calling invalidate");
                   invalidate({ resource: "graph", invalidates: ["list"] });
                 }
                 resolve(response);
@@ -191,10 +181,8 @@ export const useReviewState = (
         },
         {
           onSuccess: (data: any) => {
-            console.log("Update subtask success:", data);
             message.success("Subtask updated successfully");
             if (runId) {
-              console.log("handleUpdateSubtask onSuccess - calling invalidate");
               invalidate({ resource: "graph", invalidates: ["list"] });
             }
           },
@@ -225,7 +213,6 @@ export const useReviewState = (
         },
         {
           onSuccess: (data: any) => {
-            console.log("Create subtask success:", data);
             message.success("Subtask created successfully");
             // Removed invalidate call - optimistic updates already handle state refresh
           },
@@ -255,7 +242,6 @@ export const useReviewState = (
         },
         {
           onSuccess: (data: any) => {
-            console.log("Delete subtask success:", data);
             message.success("Subtask deleted successfully");
             if (runId) {
               invalidate({ resource: "graph", invalidates: ["list"] });
@@ -287,7 +273,6 @@ export const useReviewState = (
         },
         {
           onSuccess: (data: any) => {
-            console.log("Update waves success:", data);
             message.success("Waves reorganized successfully");
             if (runId) {
               invalidate({ resource: "graph", invalidates: ["list"] });
@@ -311,7 +296,6 @@ export const useReviewState = (
       },
       {
         onSuccess: (data: any) => {
-          console.log("Approve plan success:", data);
           if (decision.approved) {
             message.success("Plan approved! Execution started.");
           } else {
@@ -342,6 +326,9 @@ export const useReviewState = (
     deleteSubtask: handleDeleteSubtask,
     updateWaves: handleUpdateWaves,
     approvePlan: handleApprovePlan,
+
+    // Data invalidation
+    invalidate: () => invalidate({ resource: "graph", invalidates: ["list"] }),
 
     // Loading states
     isUpdating,

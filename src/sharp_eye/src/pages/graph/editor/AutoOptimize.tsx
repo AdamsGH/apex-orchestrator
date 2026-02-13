@@ -234,7 +234,7 @@ export const AutoOptimize: React.FC<AutoOptimizeProps> = ({
                 maxHeight: 200,
                 overflowY: "auto",
                 padding: 8,
-                backgroundColor: "#fafafa",
+                backgroundColor: "#1f1f1f",
                 borderRadius: 4,
               }}
             >

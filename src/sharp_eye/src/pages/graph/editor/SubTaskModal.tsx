@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Modal, Tabs, Button, Space, Tooltip, App } from "antd";
 import {
   SaveOutlined,
@@ -73,20 +73,73 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
     [reviewState.optimisticState?.waves, initialWaves]
   );
 
-  // Undo/redo history
+  // Helper function to apply state diff (currently unused - undo/redo disabled)
+  const applyStateDiff = useCallback(async (targetSubtasks: SubTask[], targetWaves: number[][]) => {
+    const currentSubtasks = reviewState.optimisticState?.subtasks || initialSubtasks;
+    const currentWaves = reviewState.optimisticState?.waves || initialWaves;
+
+    // Find subtasks to delete (in current but not in target)
+    const targetIds = new Set(targetSubtasks.map(st => st.id));
+    const toDelete = currentSubtasks.filter(st => !targetIds.has(st.id));
+
+    // Find subtasks to create (in target but not in current)
+    const currentIds = new Set(currentSubtasks.map(st => st.id));
+    const toCreate = targetSubtasks.filter(st => !currentIds.has(st.id));
+
+    // Find subtasks to update (in both but with different content)
+    const toUpdate = targetSubtasks.filter(targetSt => {
+      const currentSt = currentSubtasks.find(st => st.id === targetSt.id);
+      if (!currentSt) return false;
+
+      return JSON.stringify(currentSt) !== JSON.stringify(targetSt);
+    });
+
+    // Apply deletions
+    for (const subtask of toDelete) {
+      await reviewState.deleteSubtask(subtask.id);
+    }
+
+    // Apply creations
+    for (const subtask of toCreate) {
+      await reviewState.createSubtask({
+        description: subtask.description,
+        files: subtask.files,
+        read_files: subtask.read_files,
+        depends_on: subtask.depends_on,
+        model: subtask.model,
+      });
+    }
+
+    // Apply updates
+    for (const subtask of toUpdate) {
+      await reviewState.updateSubtask({
+        id: subtask.id,
+        description: subtask.description,
+        files: subtask.files,
+        read_files: subtask.read_files,
+        depends_on: subtask.depends_on,
+        model: subtask.model,
+      });
+    }
+
+    // Update waves if changed (only if we have subtasks - backend rejects empty waves)
+    if (JSON.stringify(currentWaves) !== JSON.stringify(targetWaves)) {
+      if (targetSubtasks.length > 0) {
+        await reviewState.updateWaves({ waves: targetWaves });
+      }
+    }
+  }, [reviewState, initialSubtasks, initialWaves]);
+
+  // Undo/redo history (disabled for now - see footer comment)
   const { push, undo, redo, canUndo, canRedo, clear } = useUndoHistory({
     maxEntries: 50,
     onUndo: async (entry: HistoryEntry) => {
-      // Sync with backend when undo is triggered
-      if (onSave) {
-        await onSave(entry.subtasks, entry.waves);
-      }
+      await applyStateDiff(entry.subtasks, entry.waves);
+      setHasChanges(true);
     },
     onRedo: async (entry: HistoryEntry) => {
-      // Sync with backend when redo is triggered
-      if (onSave) {
-        await onSave(entry.subtasks, entry.waves);
-      }
+      await applyStateDiff(entry.subtasks, entry.waves);
+      setHasChanges(true);
     },
   });
 
@@ -94,16 +147,17 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
   useEffect(() => {
     if (visible) {
       setHasChanges(false);
-      
-      // Initialize history with current state
+
+      // Push initial state so we have something to undo to
+      // Use current subtasks/waves from memo (includes optimistic updates)
       push({
-        subtasks: initialSubtasks,
-        waves: initialWaves,
+        subtasks,
+        waves,
         timestamp: Date.now(),
         label: 'Initial state',
       });
     }
-  }, [visible, initialSubtasks, initialWaves, push]);
+  }, [visible, push]); // Only depend on visible and push, NOT subtasks/waves
 
   // Clear history on modal close
   useEffect(() => {
@@ -116,49 +170,31 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
   useEffect(() => {
     // If we have a tracked new subtask ID
     if (newSubtaskIdRef.current !== null && !selectedSubtaskId) {
-      console.log('[DEBUG] Auto-select effect triggered');
-      console.log('[DEBUG] newSubtaskIdRef.current:', newSubtaskIdRef.current);
-      console.log('[DEBUG] activeTab:', activeTab);
-      console.log('[DEBUG] selectedSubtaskId:', selectedSubtaskId);
-      console.log('[DEBUG] All subtask IDs in state:', subtasks.map(st => st.id));
-      
       const trackedId = newSubtaskIdRef.current;
-      
+
       // Check if this is a positive ID (real ID from server)
       if (trackedId > 0) {
         // Real ID - check if it exists in subtasks
         const subtaskExists = subtasks.find(st => st.id === trackedId);
         if (subtaskExists) {
-          console.log('[DEBUG] Real ID found in subtasks, selecting:', trackedId);
           setSelectedSubtaskId(trackedId);
           setActiveTab('details'); // Switch to details tab
           newSubtaskIdRef.current = null;
-        } else {
-          console.log('[DEBUG] Real ID not yet in subtasks, waiting:', trackedId);
         }
       } else {
         // Negative ID (temp ID) - wait for replacement
         const tempSubtask = subtasks.find(st => st.id === trackedId);
-        if (tempSubtask) {
-          console.log('[DEBUG] Waiting for temp ID to be replaced:', trackedId);
-        } else {
-          console.log('[DEBUG] Temp ID was replaced, finding new subtask');
-          // Find the newest subtask (highest positive ID)
+        if (!tempSubtask) {
+          // Temp ID was replaced, find the newest subtask (highest positive ID)
           const newSubtasks = subtasks.filter(st => st.id > 0);
           if (newSubtasks.length > 0) {
             const maxId = Math.max(...newSubtasks.map(st => st.id));
-            console.log('[DEBUG] Selecting new subtask with max ID:', maxId);
             setSelectedSubtaskId(maxId);
             setActiveTab('details'); // Switch to details tab
             newSubtaskIdRef.current = null;
           }
         }
       }
-    } else {
-      console.log('[DEBUG] Auto-select effect conditions not met:', {
-        hasRef: newSubtaskIdRef.current !== null,
-        noSelected: !selectedSubtaskId
-      });
     }
   }, [subtasks, selectedSubtaskId, activeTab]);
 
@@ -192,8 +228,6 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
 
   const handleAddSubtask = async () => {
     const tempId = -Date.now(); // Temporary negative ID
-    console.log('[DEBUG] handleAddSubtask: Creating new subtask with tempId:', tempId);
-    console.log('[DEBUG] Current subtasks before creation:', subtasks.map(st => st.id));
     
     const newSubtask: SubTask = {
       id: tempId,
@@ -215,13 +249,11 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
 
     // Track the temporary ID so we can find the real one later
     newSubtaskIdRef.current = tempId;
-    console.log('[DEBUG] Saved tempId to newSubtaskIdRef.current:', newSubtaskIdRef.current);
     
     // Don't set selectedSubtaskId yet - wait for real ID
     setActiveTab('details');
 
     try {
-      console.log('[DEBUG] Calling reviewState.createSubtask with tempId:', tempId);
       const realId = await reviewState.createSubtask({
         description: newSubtask.description,
         files: newSubtask.files,
@@ -229,19 +261,14 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
         depends_on: newSubtask.depends_on,
         model: newSubtask.model,
       }, tempId);
-      
-      console.log('[DEBUG] createSubtask completed successfully');
-      console.log('[DEBUG] Received realId from createSubtask:', realId);
-      
+
       // Store realId in ref - useEffect will handle selection after state updates
       if (realId && realId > 0) {
         newSubtaskIdRef.current = realId;
-        console.log('[DEBUG] Stored realId in ref for auto-selection:', realId);
       }
     } catch (error) {
       // Error already handled by reviewState
       // On error, go back to edit tab and clear the ref
-      console.log('[DEBUG] createSubtask failed:', error);
       setActiveTab('edit');
       newSubtaskIdRef.current = null;
     }
@@ -494,18 +521,19 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
       description: 'Delete selected subtask',
       context: 'modal',
     },
-    {
-      key: 'Cmd+Z',
-      action: handleUndo,
-      description: 'Undo',
-      context: 'modal',
-    },
-    {
-      key: 'Cmd+Shift+Z',
-      action: handleRedo,
-      description: 'Redo',
-      context: 'modal',
-    },
+    // Undo/Redo disabled - optimistic updates have built-in rollback
+    // {
+    //   key: 'Cmd+Z',
+    //   action: handleUndo,
+    //   description: 'Undo',
+    //   context: 'modal',
+    // },
+    // {
+    //   key: 'Cmd+Shift+Z',
+    //   action: handleRedo,
+    //   description: 'Redo',
+    //   context: 'modal',
+    // },
   ];
 
   useKeyboardShortcuts({ enabled: visible, shortcuts });
@@ -523,24 +551,8 @@ const SubTaskModalContent: React.FC<Omit<SubTaskModalProps, 'subtasks' | 'waves'
       footer={
         <Space style={{ width: '100%', justifyContent: 'space-between' }}>
           <Space>
-            <Tooltip title="Undo (Cmd+Z)">
-              <Button
-                icon={<UndoOutlined />}
-                onClick={handleUndo}
-                disabled={!canUndo}
-              >
-                Undo
-              </Button>
-            </Tooltip>
-            <Tooltip title="Redo (Cmd+Shift+Z)">
-              <Button
-                icon={<RedoOutlined />}
-                onClick={handleRedo}
-                disabled={!canRedo}
-              >
-                Redo
-              </Button>
-            </Tooltip>
+            {/* Undo/Redo disabled for now - optimistic updates have built-in rollback */}
+            {/* TODO: Implement proper command-pattern undo/redo that works with optimistic updates */}
             <Tooltip title="Add New Subtask (Cmd+N)">
               <Button
                 icon={<PlusOutlined />}

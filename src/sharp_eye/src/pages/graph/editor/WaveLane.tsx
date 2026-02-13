@@ -38,16 +38,16 @@ export const WaveLane: React.FC<WaveLaneProps> = ({
   });
 
   // Determine border color based on drop state
-  let borderColor = "#d9d9d9";
-  let backgroundColor = "#fafafa";
+  let borderColor = "#434343";
+  let backgroundColor = "#1f1f1f";
 
   if (isOver) {
     if (wouldViolate) {
       borderColor = "#ff4d4f";
-      backgroundColor = "#fff1f0";
+      backgroundColor = "#2a1215";
     } else {
       borderColor = "#52c41a";
-      backgroundColor = "#f6ffed";
+      backgroundColor = "#162312";
     }
   }
 

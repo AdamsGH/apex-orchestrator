@@ -120,5 +120,6 @@ export const useUndoHistory = ({
     canRedo,
     clear,
     history,
+    present: history.present, // Expose current state for UI binding
   };
 };

@@ -74,15 +74,19 @@ export const WaveReorganizer: React.FC<WaveReorganizerProps> = ({
   const [showAutoOptimize, setShowAutoOptimize] = useState(false);
 
   // Undo/redo history
-  const { push, undo, redo, canUndo, canRedo, clear } = useUndoHistory({
+  const { push, undo, redo, canUndo, canRedo, clear, present } = useUndoHistory({
     maxEntries: 50,
     onUndo: async (entry: HistoryEntry) => {
+      setWaves(entry.waves);
+      setHasChanges(true);
       // Sync with backend when undo is triggered
       if (onSave) {
         await onSave(entry.waves);
       }
     },
     onRedo: async (entry: HistoryEntry) => {
+      setWaves(entry.waves);
+      setHasChanges(true);
       // Sync with backend when redo is triggered
       if (onSave) {
         await onSave(entry.waves);
@@ -493,10 +497,9 @@ export const WaveReorganizer: React.FC<WaveReorganizerProps> = ({
         {/* Validation Preview */}
         <div
           style={{
-            maxHeight: 200,
-            overflowY: "auto",
+            minHeight: 150,
             padding: 8,
-            backgroundColor: "#fafafa",
+            backgroundColor: "#1f1f1f",
             borderRadius: 4,
           }}
         >

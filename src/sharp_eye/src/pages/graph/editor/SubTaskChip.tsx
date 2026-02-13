@@ -63,36 +63,56 @@ export const SubTaskChip: React.FC<SubTaskChipProps> = ({
       <Card
         size="small"
         style={{
-          width: 120,
-          height: 40,
-          border: hasErrors ? "2px solid #ff4d4f" : "1px solid #d9d9d9",
-          borderRadius: 4,
+          width: 180,
+          minHeight: 60,
+          border: hasErrors ? "2px solid #ff4d4f" : "1px solid #434343",
+          borderRadius: 6,
           padding: 0,
-          backgroundColor: hasErrors ? "#fff1f0" : "#fff",
+          backgroundColor: hasErrors ? "#2a1215" : "#1a1a1a",
+          transition: "all 0.2s ease",
         }}
         styles={{
           body: {
-            padding: "4px 8px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
+            padding: "8px 10px",
             height: "100%",
           },
         }}
       >
-        <Space size={4} style={{ flex: 1, minWidth: 0 }}>
-          <div {...listeners} {...attributes} style={{ cursor: "grab" }}>
-            <DragOutlined style={{ fontSize: 12, color: "#8c8c8c" }} />
+        <Space direction="vertical" size={4} style={{ width: "100%" }}>
+          {/* Header: Drag + ID + Error */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <Space size={4}>
+              <div {...listeners} {...attributes} style={{ cursor: "grab" }}>
+                <DragOutlined style={{ fontSize: 12, color: "#8c8c8c" }} />
+              </div>
+              <Text strong style={{ fontSize: 12, color: "#1890ff" }}>
+                #{subtask.id}
+              </Text>
+            </Space>
+            {hasErrors && (
+              <ExclamationCircleOutlined
+                style={{ fontSize: 12, color: "#ff4d4f" }}
+              />
+            )}
           </div>
+
+          {/* Description */}
           <Tooltip
             title={
               <div>
                 <div>
-                  <strong>ID:</strong> {subtask.id}
-                </div>
-                <div>
                   <strong>Description:</strong> {subtask.description}
                 </div>
+                {subtask.files.length > 0 && (
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Files:</strong> {subtask.files.join(", ")}
+                  </div>
+                )}
+                {subtask.depends_on.length > 0 && (
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Dependencies:</strong> {subtask.depends_on.join(", ")}
+                  </div>
+                )}
                 {hasErrors && (
                   <div style={{ marginTop: 8, color: "#ff4d4f" }}>
                     <strong>Errors:</strong>
@@ -113,15 +133,27 @@ export const SubTaskChip: React.FC<SubTaskChipProps> = ({
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
                 display: "block",
+                color: hasErrors ? "#ff4d4f" : "#d9d9d9",
               }}
             >
-              #{subtask.id} {truncatedDesc}
+              {truncatedDesc}
             </Text>
           </Tooltip>
-          {hasErrors && (
-            <ExclamationCircleOutlined
-              style={{ fontSize: 12, color: "#ff4d4f" }}
-            />
+
+          {/* Metadata Tags */}
+          {(subtask.files.length > 0 || subtask.depends_on.length > 0) && (
+            <Space size={4}>
+              {subtask.files.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  📄 {subtask.files.length}
+                </Text>
+              )}
+              {subtask.depends_on.length > 0 && (
+                <Text type="secondary" style={{ fontSize: 10 }}>
+                  🔗 {subtask.depends_on.length}
+                </Text>
+              )}
+            </Space>
           )}
         </Space>
       </Card>

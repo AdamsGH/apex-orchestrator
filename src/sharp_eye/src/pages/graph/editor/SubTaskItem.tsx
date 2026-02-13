@@ -66,7 +66,7 @@ export const SubTaskItem: React.FC<SubTaskItemProps> = ({
               ? "#ff4d4f"
               : undefined,
           borderWidth: isSelected ? 2 : 1,
-          backgroundColor: hasError ? "#fff1f0" : undefined,
+          backgroundColor: hasError ? "#2a1215" : undefined,
         }}
         styles={{ body: { padding: "8px 12px" } }}
       >
