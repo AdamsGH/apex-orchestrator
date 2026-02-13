@@ -1,6 +1,7 @@
 """APEX API Pydantic models."""
 from __future__ import annotations
 
+from enum import Enum
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 from big_brain.graph.state import (
@@ -185,3 +186,44 @@ class ReviewDecisionRequest(BaseModel):
     """Request to approve or reject decomposition plan."""
     approved: bool = Field(..., description="True to approve and continue execution, False to reject")
     reason: Optional[str] = Field(None, max_length=1000, description="Optional reason for rejection or modifications")
+
+
+# AI Suggestions Models
+
+class SuggestionType(str, Enum):
+    """Types of AI suggestions for plan optimization."""
+    FIX_DEPS = "fix_deps"
+    OPTIMIZE_WAVES = "optimize_waves"
+    SPLIT_SUBTASK = "split_subtask"
+    MERGE_SUBTASKS = "merge_subtasks"
+
+
+class SuggestionRequest(BaseModel):
+    """Request model for generating AI suggestions."""
+    types: list[SuggestionType] = Field(
+        default_factory=lambda: list(SuggestionType),
+        description="Which suggestion types to generate"
+    )
+
+
+class SuggestedChanges(BaseModel):
+    """Changes suggested by AI for plan optimization."""
+    subtask_updates: list[SubTaskUpdateRequest] = Field(default_factory=list, description="Subtasks to update")
+    new_subtasks: list[SubTaskCreateRequest] = Field(default_factory=list, description="New subtasks to create")
+    delete_subtask_ids: list[int] = Field(default_factory=list, description="Subtask IDs to delete")
+    new_waves: Optional[list[list[int]]] = Field(None, description="New wave structure if reorganizing")
+
+
+class Suggestion(BaseModel):
+    """A single AI suggestion for plan optimization."""
+    type: SuggestionType = Field(..., description="Type of suggestion")
+    description: str = Field(..., description="Human-readable description of the suggestion")
+    confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence score 0.0-1.0")
+    changes: SuggestedChanges = Field(..., description="Specific changes to apply")
+
+
+class SuggestionsResponse(BaseModel):
+    """Response containing AI suggestions for plan optimization."""
+    suggestions: list[Suggestion] = Field(..., description="List of suggestions")
+    current_score: float = Field(..., ge=0.0, le=1.0, description="Current parallelism score 0-1")
+    optimized_score: float = Field(..., ge=0.0, le=1.0, description="Score after applying all suggestions")

@@ -148,6 +148,21 @@ class DecomposeConfig(BaseModel):
     )
 
 
+class SuggestionConfig(BaseModel):
+    """AI suggestion generation configuration."""
+
+    model: str = Field(
+        default_factory=lambda: os.getenv(
+            "SUGGESTION_MODEL", "anthropic/claude-3-5-haiku-20241022"
+        ),
+        description="Model for generating AI suggestions (fast, cheap)",
+    )
+    temperature: float = Field(
+        default_factory=lambda: float(os.getenv("SUGGESTION_TEMPERATURE", "0.3")),
+        description="Temperature for suggestion generation",
+    )
+
+
 class ApexConfig(BaseModel):
     """Root configuration for APEX orchestrator."""
 
@@ -158,6 +173,7 @@ class ApexConfig(BaseModel):
     mcp: MCPConfig = Field(default_factory=MCPConfig)
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     decompose: DecomposeConfig = Field(default_factory=DecomposeConfig)
+    suggestion: SuggestionConfig = Field(default_factory=SuggestionConfig)
 
     enable_review_mode: bool = Field(
         default_factory=lambda: os.getenv("ENABLE_REVIEW_MODE", "true").lower() == "true",

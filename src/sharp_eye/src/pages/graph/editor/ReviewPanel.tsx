@@ -4,9 +4,12 @@ import {
   CloseCircleOutlined,
   EditOutlined,
   ExclamationCircleOutlined,
+  BlockOutlined,
 } from "@ant-design/icons";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useReviewState } from "../hooks/useReviewState";
+import { SubTaskModal } from "./SubTaskModal";
+import { WaveReorganizer } from "./WaveReorganizer";
 
 const { Title, Text } = Typography;
 const { confirm } = Modal;
@@ -16,6 +19,7 @@ interface ReviewPanelProps {
   status: string;
   subtasks: any[];
   waves: number[][];
+  onEditingChange?: (isEditing: boolean) => void;
 }
 
 export const ReviewPanel: React.FC<ReviewPanelProps> = ({
@@ -23,9 +27,17 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   status,
   subtasks,
   waves,
+  onEditingChange,
 }) => {
-  const [showEditModal, setShowEditModal] = useState(false);
+  const [editModalVisible, setEditModalVisible] = useState(false);
+  const [reorganizeModalVisible, setReorganizeModalVisible] = useState(false);
   const { approvePlan, isApproving } = useReviewState(runId);
+
+  // Notify parent when editing state changes
+  useEffect(() => {
+    const isEditing = editModalVisible || reorganizeModalVisible;
+    onEditingChange?.(isEditing);
+  }, [editModalVisible, reorganizeModalVisible, onEditingChange]);
 
   // Only show panel when status is REVIEWING
   if (status !== "reviewing") {
@@ -182,11 +194,18 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
         <Space direction="vertical" style={{ width: "100%" }} size="small">
           <Button
             icon={<EditOutlined />}
-            onClick={() => setShowEditModal(true)}
+            onClick={() => setEditModalVisible(true)}
             block
-            disabled
           >
-            Edit Plan (Coming Soon)
+            Edit Plan
+          </Button>
+
+          <Button
+            icon={<BlockOutlined />}
+            onClick={() => setReorganizeModalVisible(true)}
+            block
+          >
+            Reorganize Waves
           </Button>
 
           <Button
@@ -219,6 +238,31 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
           closable
         />
       </Space>
+
+      {/* Edit Modal */}
+      <SubTaskModal
+        visible={editModalVisible}
+        onClose={() => setEditModalVisible(false)}
+        runId={runId}
+        subtasks={subtasks}
+        waves={waves}
+        onSave={async (updatedSubtasks, updatedWaves) => {
+          // Handle save - the mutations will be called by useReviewState
+          console.log("SubTaskModal save called with:", {
+            subtasksCount: updatedSubtasks.length,
+            wavesCount: updatedWaves.length,
+          });
+        }}
+      />
+
+      {/* Wave Reorganizer Modal */}
+      <WaveReorganizer
+        visible={reorganizeModalVisible}
+        onClose={() => setReorganizeModalVisible(false)}
+        taskId={runId}
+        subtasks={subtasks}
+        waves={waves}
+      />
     </Card>
   );
 };

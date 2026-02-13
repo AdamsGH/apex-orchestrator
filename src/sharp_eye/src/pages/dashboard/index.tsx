@@ -9,6 +9,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
+import { DatabaseStats } from "../../components/DatabaseStats";
 
 const { Title } = Typography;
 
@@ -88,6 +89,10 @@ export const DashboardPage: React.FC = () => {
           </Card>
         </Col>
       </Row>
+
+      <div style={{ marginTop: 16 }}>
+        <DatabaseStats />
+      </div>
 
       <Card title="Recent Runs" style={{ marginTop: 16 }} loading={runsLoading}>
         <Table

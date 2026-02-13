@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCustom } from "@refinedev/core";
 import {
@@ -41,16 +41,25 @@ const nodeTypes = { graphNode: GraphNode };
 
 const GraphContent: React.FC = () => {
   const { runId } = useParams<{ runId: string }>();
+  const [isEditing, setIsEditing] = useState(false);
 
   const url = runId ? `/api/graph/${runId}` : "/api/graph";
 
-  const { data, isLoading } = useCustom<GraphData>({
+  const { data, isLoading, refetch } = useCustom<GraphData>({
     url,
     method: "get",
     queryOptions: {
-      refetchInterval: runId ? 2000 : false,
+      // Pause polling when editing to prevent state conflicts
+      refetchInterval: runId && !isEditing ? 2000 : false,
     },
   });
+
+  // Force refetch when editing ends
+  useEffect(() => {
+    if (!isEditing && runId) {
+      refetch();
+    }
+  }, [isEditing, runId, refetch]);
 
   const graphData = data?.data;
 
@@ -136,6 +145,7 @@ const GraphContent: React.FC = () => {
             status={graphData.status}
             subtasks={graphData.subtasks}
             waves={graphData.waves}
+            onEditingChange={setIsEditing}
           />
         )}
       </ReactFlow>

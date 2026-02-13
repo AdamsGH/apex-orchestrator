@@ -47,20 +47,30 @@ async def analyze_node(state: OrchestratorState) -> dict[str, Any]:
         logger.info(f"Context gathered: {len(context_dict.get('rag_results', []))} RAG results")
         
         # Convert to ContextData TypedDict
+        # NOTE: Not saving raw_search_results to reduce memory usage (50-500 MB -> 1-5 MB)
+        # Relevant code is extracted below from RAG results
         context_data: ContextData = {
             "relevant_code": {},
             "db_models": context_dict.get("db_models", []),
             "pydantic_schemas": context_dict.get("pydantic_schemas", []),
             "api_endpoints": context_dict.get("api_endpoints", []),
             "react_components": context_dict.get("react_components", []),
-            "raw_search_results": context_dict.get("rag_results", [])
+            "raw_search_results": []  # Empty to save memory - relevant code extracted below
         }
         
-        # Extract relevant code from RAG results
+        # Extract relevant code from RAG results (truncated to save memory)
+        # Full text not needed - decompose.py only uses first 500 chars anyway
+        total_chars_saved = 0
         for result in context_dict.get("rag_results", []):
             file_path = result.get("file", "")
             if file_path:
-                context_data["relevant_code"][file_path] = result.get("text", "")
+                # Store only first 500 chars to match what decompose.py uses
+                full_text = result.get("text", "")
+                context_data["relevant_code"][file_path] = full_text[:500]
+                total_chars_saved += max(0, len(full_text) - 500)
+        
+        if total_chars_saved > 0:
+            logger.info(f"Memory optimization: saved ~{total_chars_saved / 1024 / 1024:.2f} MB by truncating context")
         
         # Add DB model if found
         if context_dict.get("db_model"):

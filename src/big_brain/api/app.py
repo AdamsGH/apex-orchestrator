@@ -6,12 +6,13 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from big_brain.api.routes import graph, runs, skills, stats, stream, tasks
+from big_brain.api.routes import database, graph, runs, skills, stats, stream, tasks
 from big_brain.config import config
 from big_brain.graph.builder import build_graph
 from big_brain.utils.cost_tracking import register_litellm_callback
@@ -30,13 +31,20 @@ logging.getLogger("openai").setLevel(logging.WARNING)
 logging.getLogger("litellm").setLevel(logging.WARNING)
 logging.getLogger("openhands").setLevel(logging.WARNING)
 logging.getLogger("asyncio").setLevel(logging.WARNING)
+logging.getLogger("aiosqlite").setLevel(logging.WARNING)  # SQLite queries spam logs
+logging.getLogger("langgraph").setLevel(logging.INFO)     # LangGraph internals
 
 logger = logging.getLogger(__name__)
+
+# Global checkpointer instance to prevent premature closure
+checkpointer_instance = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup: build and store LangGraph. Shutdown: cleanup."""
+    global checkpointer_instance
+    
     # Register LiteLLM callback for cost tracking
     register_litellm_callback()
     logger.info("LiteLLM cost tracking callback registered")
@@ -45,16 +53,19 @@ async def lifespan(app: FastAPI):
     db_path = config.checkpointer_db_path
     logger.info(f"Initializing AsyncSqliteSaver at {db_path}")
 
+    # Create checkpointer using async context manager
     async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+        checkpointer_instance = checkpointer
+        
         # Build graph with checkpointer
-        app.state.graph = build_graph(checkpointer=checkpointer)
+        app.state.graph = build_graph(checkpointer=checkpointer_instance)
         app.state.runs = {}
         logger.info("LangGraph compiled and ready with persistent checkpointing")
 
         # Restore run_id list from checkpointer history
         try:
             # Get all threads from checkpointer (config=None means all threads)
-            all_states = checkpointer.alist(config=None)
+            all_states = checkpointer_instance.alist(config=None)
             restored_count = 0
             seen_threads = set()
             async for checkpoint_tuple in all_states:
@@ -68,8 +79,9 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Failed to restore tasks from checkpointer: {e}")
 
         yield
-
-        # Cleanup happens automatically via async context manager
+        
+        # Cleanup: checkpointer will be closed automatically when exiting async with block
+        logger.info("Checkpointer cleanup initiated")
 
 
 app = FastAPI(
@@ -93,8 +105,21 @@ app.include_router(tasks.router)
 app.include_router(runs.router)
 app.include_router(skills.router)
 app.include_router(stats.router)
+app.include_router(database.router)
 app.include_router(graph.router)
 app.include_router(stream.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Log validation errors in detail."""
+    logger.error(f"[DEBUG] Validation error for {request.method} {request.url.path}")
+    logger.error(f"[DEBUG] Errors: {exc.errors()}")
+    logger.error(f"[DEBUG] Body: {await request.body()}")
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()},
+    )
 
 
 @app.get("/health")

@@ -95,6 +95,8 @@ services:
       - VALIDATION_TIMEOUT=${VALIDATION_TIMEOUT:-120}
       - DECOMPOSE_TIMEOUT=${DECOMPOSE_TIMEOUT:-180}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SUGGESTION_MODEL=${SUGGESTION_MODEL:-anthropic/claude-haiku-4.5}
+      - SUGGESTION_TEMPERATURE=${SUGGESTION_TEMPERATURE:-0.3}
       - PYTHONUNBUFFERED=1
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8585/health"]

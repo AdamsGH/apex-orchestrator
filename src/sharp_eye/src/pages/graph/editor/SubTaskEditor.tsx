@@ -1,7 +1,7 @@
 import { Form, Input, Select, Button, Space, Card } from "antd";
-import { SaveOutlined, CloseOutlined } from "@ant-design/icons";
+import { SaveOutlined, CloseOutlined, DeleteOutlined } from "@ant-design/icons";
 import { useState, useEffect } from "react";
-import { useReviewState } from "../hooks/useReviewState";
+import { useReviewStateContext } from "../hooks/useReviewState";
 
 const { TextArea } = Input;
 
@@ -19,6 +19,7 @@ interface SubTaskEditorProps {
   subtask: SubTask;
   allSubtasks: SubTask[];
   onClose?: () => void;
+  onDelete?: () => void;
   runId: string;
 }
 
@@ -26,14 +27,16 @@ export const SubTaskEditor: React.FC<SubTaskEditorProps> = ({
   subtask,
   allSubtasks,
   onClose,
+  onDelete,
   runId,
 }) => {
   const [form] = Form.useForm();
-  const { updateSubtask, isUpdating } = useReviewState(runId);
+  const { updateSubtask, isUpdating } = useReviewStateContext();
   const [hasChanges, setHasChanges] = useState(false);
 
   // Initialize form with subtask data
   useEffect(() => {
+    form.resetFields();
     form.setFieldsValue({
       description: subtask.description,
       files: subtask.files,
@@ -52,6 +55,10 @@ export const SubTaskEditor: React.FC<SubTaskEditorProps> = ({
 
       if (values.description !== subtask.description) {
         updates.description = values.description;
+        console.log("SubTaskEditor: description changed", {
+          from: subtask.description,
+          to: values.description,
+        });
       }
       if (JSON.stringify(values.files) !== JSON.stringify(subtask.files)) {
         updates.files = values.files;
@@ -72,6 +79,7 @@ export const SubTaskEditor: React.FC<SubTaskEditorProps> = ({
 
       // Only update if there are changes
       if (Object.keys(updates).length > 1) {
+        console.log("SubTaskEditor: calling updateSubtask with", updates);
         updateSubtask(updates);
         setHasChanges(false);
         onClose?.();
@@ -114,6 +122,16 @@ export const SubTaskEditor: React.FC<SubTaskEditorProps> = ({
           <Button icon={<CloseOutlined />} size="small" onClick={handleCancel}>
             Cancel
           </Button>
+          {onDelete && (
+            <Button
+              icon={<DeleteOutlined />}
+              danger
+              size="small"
+              onClick={onDelete}
+            >
+              Delete
+            </Button>
+          )}
         </Space>
       }
     >

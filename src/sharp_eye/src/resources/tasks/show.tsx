@@ -1,6 +1,6 @@
 import { useShow, useDelete } from "@refinedev/core";
 import { Show } from "@refinedev/antd";
-import { Descriptions, Tabs, Button, Typography, message, Popconfirm } from "antd";
+import { Descriptions, Tabs, Button, Typography, Popconfirm, App } from "antd";
 import { StopOutlined } from "@ant-design/icons";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
@@ -40,6 +40,7 @@ interface TaskData {
 }
 
 export const TaskShow: React.FC = () => {
+  const { message } = App.useApp();
   const { query } = useShow({
     resource: "tasks",
     queryOptions: {

@@ -16,6 +16,9 @@ from big_brain.api.models import (
     WavesUpdateRequest,
     ReviewDecisionRequest,
     SubTaskResponse,
+    SuggestionRequest,
+    SuggestionsResponse,
+    SuggestionType,
 )
 from big_brain.graph.state import TaskStatus, SubTaskStatus, SubTask, create_initial_state
 from big_brain.graph.validation import (
@@ -75,7 +78,7 @@ async def list_tasks(request: Request):
     return summaries
 
 
-@router.post("/", response_model=TaskResponse)
+@router.post("", response_model=TaskResponse)
 async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse:
     """Create a new task and start orchestration in background.
     
@@ -130,9 +133,26 @@ async def create_task(task_create: TaskCreate, request: Request) -> TaskResponse
         except Exception as e:
             logger.error(f"Task {run_id} failed: {e}", exc_info=True)
         finally:
-            # Clean up task reference
-            if run_id in request.app.state.tasks:
-                del request.app.state.tasks[run_id]
+            # Clean up task reference only if in final state
+            # REVIEWING is not final - user needs to approve/reject
+            try:
+                config = {"configurable": {"thread_id": run_id}}
+                snapshot = await request.app.state.graph.aget_state(config)
+                final_status = snapshot.values.get("status") if snapshot and snapshot.values else None
+
+                # Only cleanup if truly finished (not REVIEWING)
+                if final_status and final_status != TaskStatus.REVIEWING:
+                    if run_id in request.app.state.tasks:
+                        del request.app.state.tasks[run_id]
+                    # Keep in runs so task remains accessible
+                    logger.info(f"Task {run_id} completed with status {final_status}, cleaned up async task")
+                else:
+                    # In REVIEWING - keep both for editing
+                    if run_id in request.app.state.tasks:
+                        del request.app.state.tasks[run_id]
+                    logger.info(f"Task {run_id} is in {final_status} state, keeping in runs for review/edit")
+            except Exception as e:
+                logger.error(f"Failed to check final status for {run_id}: {e}")
 
     # Create background task and track it
     logger.info(f"[DEBUG] Creating background task for {run_id}")
@@ -341,17 +361,28 @@ async def update_subtask(
             detail=f"Dependency validation failed: {'; '.join(errors)}"
         )
 
-    # Update state
-    state_update = state.copy()
-    state_update["subtasks"] = new_subtasks
-    state_update["messages"].append(f"User updated subtask {subtask_id}")
+    # Update state (partial update to avoid quadratic messages growth)
+    state_update = {
+        "subtasks": new_subtasks,
+        "messages": [f"User updated subtask {subtask_id}"]
+    }
 
     await request.app.state.graph.aupdate_state(config, state_update)
 
     logger.info(f"Updated subtask {subtask_id} in task {run_id}")
 
     # Return updated subtask
-    return SubTaskResponse(**{k: v for k, v in updated_subtask.items() if k != "validation_feedback"})
+    subtask_dict = {k: v for k, v in updated_subtask.items() if k != "validation_feedback"}
+    logger.info(f"[DEBUG] Updated subtask dict for response: {subtask_dict}")
+    logger.info(f"[DEBUG] Result type: {type(subtask_dict.get('result'))}, value: {subtask_dict.get('result')}")
+    
+    try:
+        response = SubTaskResponse(**subtask_dict)
+        logger.info(f"[DEBUG] SubTaskResponse created successfully for update")
+        return response
+    except Exception as e:
+        logger.error(f"[DEBUG] Failed to create SubTaskResponse for update: {e}", exc_info=True)
+        raise
 
 
 @router.post("/{run_id}/subtasks", response_model=SubTaskResponse)
@@ -439,17 +470,38 @@ async def create_subtask(
     waves = state["waves"]
     new_waves = _recalculate_waves_for_new_subtask(waves, created_subtask, new_subtasks)
 
-    # Update state
-    state_update = state.copy()
-    state_update["subtasks"] = new_subtasks
-    state_update["waves"] = new_waves
-    state_update["messages"].append(f"User created subtask {next_id}")
+    # Validate wave structure after recalculation
+    is_valid, errors = validate_wave_ordering(new_waves, new_subtasks)
+    if not is_valid:
+        logger.error(f"Wave validation failed after creating subtask {next_id}: {errors}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Wave validation failed: {'; '.join(errors)}"
+        )
+
+    # Update state (partial update to avoid quadratic messages growth)
+    state_update = {
+        "subtasks": new_subtasks,
+        "waves": new_waves,
+        "messages": [f"User created subtask {next_id}"]
+    }
 
     await request.app.state.graph.aupdate_state(config, state_update)
 
     logger.info(f"Created subtask {next_id} in task {run_id}")
-
-    return SubTaskResponse(**{k: v for k, v in created_subtask.items() if k != "validation_feedback"})
+    
+    # Debug: Log the subtask data before validation
+    subtask_dict = {k: v for k, v in created_subtask.items() if k != "validation_feedback"}
+    logger.info(f"[DEBUG] Subtask dict for response: {subtask_dict}")
+    logger.info(f"[DEBUG] Result type: {type(subtask_dict.get('result'))}, value: {subtask_dict.get('result')}")
+    
+    try:
+        response = SubTaskResponse(**subtask_dict)
+        logger.info(f"[DEBUG] SubTaskResponse created successfully")
+        return response
+    except Exception as e:
+        logger.error(f"[DEBUG] Failed to create SubTaskResponse: {e}", exc_info=True)
+        raise
 
 
 @router.delete("/{run_id}/subtasks/{subtask_id}")
@@ -519,11 +571,12 @@ async def delete_subtask(
     # Remove empty waves
     new_waves = [wave for wave in new_waves if wave]
 
-    # Update state
-    state_update = state.copy()
-    state_update["subtasks"] = new_subtasks
-    state_update["waves"] = new_waves
-    state_update["messages"].append(f"User deleted subtask {subtask_id}")
+    # Update state (partial update to avoid quadratic messages growth)
+    state_update = {
+        "subtasks": new_subtasks,
+        "waves": new_waves,
+        "messages": [f"User deleted subtask {subtask_id}"]
+    }
 
     await request.app.state.graph.aupdate_state(config, state_update)
 
@@ -585,10 +638,11 @@ async def update_waves(
             detail=f"Wave validation failed: {'; '.join(errors)}"
         )
 
-    # Update state
-    state_update = state.copy()
-    state_update["waves"] = new_waves
-    state_update["messages"].append(f"User reorganized waves ({len(new_waves)} waves)")
+    # Update state (partial update to avoid quadratic messages growth)
+    state_update = {
+        "waves": new_waves,
+        "messages": [f"User reorganized waves ({len(new_waves)} waves)"]
+    }
 
     await request.app.state.graph.aupdate_state(config, state_update)
 
@@ -724,6 +778,104 @@ async def approve_plan(
         )
 
 
+@router.post("/{run_id}/suggestions", response_model=SuggestionsResponse)
+async def get_suggestions(
+    run_id: str,
+    request_body: SuggestionRequest,
+    request: Request,
+) -> SuggestionsResponse:
+    """Generate AI suggestions for plan optimization.
+    
+    Args:
+        run_id: Unique task run identifier
+        request_body: Suggestion request with types to generate
+        request: FastAPI request object
+        
+    Returns:
+        SuggestionsResponse with suggestions and parallelism scores
+        
+    Raises:
+        HTTPException: If task not found or not in REVIEWING status
+    """
+    if run_id not in request.app.state.runs:
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+    
+    # Get current state
+    config = {"configurable": {"thread_id": run_id}}
+    snapshot = await request.app.state.graph.aget_state(config)
+    
+    if snapshot is None or snapshot.values is None:
+        raise HTTPException(status_code=404, detail=f"Task state not found for {run_id}")
+    
+    state = snapshot.values
+    
+    # Validate status
+    if state["status"] != TaskStatus.REVIEWING:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Suggestions only available in REVIEWING status, current: {state['status']}"
+        )
+    
+    subtasks = state["subtasks"]
+    waves = state["waves"]
+    
+    # Import suggestion generators
+    from big_brain.api.routes.suggestions import (
+        generate_fix_deps_suggestion,
+        generate_optimize_waves_suggestion,
+        generate_split_subtask_suggestion,
+        generate_merge_subtasks_suggestion,
+        calculate_parallelism_score,
+    )
+    
+    # Generate suggestions based on requested types
+    all_suggestions = []
+    
+    for suggestion_type in request_body.types:
+        try:
+            if suggestion_type == SuggestionType.FIX_DEPS:
+                suggestion = await generate_fix_deps_suggestion(subtasks, waves)
+                if suggestion:
+                    all_suggestions.append(suggestion)
+            
+            elif suggestion_type == SuggestionType.OPTIMIZE_WAVES:
+                suggestion = await generate_optimize_waves_suggestion(subtasks, waves)
+                if suggestion:
+                    all_suggestions.append(suggestion)
+            
+            elif suggestion_type == SuggestionType.SPLIT_SUBTASK:
+                suggestions = await generate_split_subtask_suggestion(subtasks)
+                all_suggestions.extend(suggestions)
+            
+            elif suggestion_type == SuggestionType.MERGE_SUBTASKS:
+                suggestions = await generate_merge_subtasks_suggestion(subtasks)
+                all_suggestions.extend(suggestions)
+        
+        except Exception as e:
+            logger.error(f"Error generating {suggestion_type} suggestion: {e}", exc_info=True)
+            # Continue with other suggestion types
+            continue
+    
+    # Calculate current parallelism score
+    current_score = calculate_parallelism_score(subtasks, waves)
+    
+    # Calculate optimized score (simulate applying all suggestions)
+    # For simplicity, use the best individual suggestion's improvement
+    optimized_score = current_score
+    for suggestion in all_suggestions:
+        if suggestion.changes.new_waves:
+            suggested_score = calculate_parallelism_score(subtasks, suggestion.changes.new_waves)
+            optimized_score = max(optimized_score, suggested_score)
+    
+    logger.info(f"Generated {len(all_suggestions)} suggestions for task {run_id}")
+    
+    return SuggestionsResponse(
+        suggestions=all_suggestions,
+        current_score=current_score,
+        optimized_score=optimized_score,
+    )
+
+
 def _recalculate_waves_for_new_subtask(
     current_waves: list[list[int]],
     new_subtask: SubTask,
@@ -769,12 +921,14 @@ def _recalculate_waves_for_new_subtask(
     # Place in wave after latest dependency
     target_wave_idx = max(dep_waves) + 1
 
+    # Create a deep copy to avoid modifying input
+    new_waves = [wave.copy() for wave in current_waves]
+
     # Extend waves if necessary
-    while len(current_waves) <= target_wave_idx:
-        current_waves.append([])
+    while len(new_waves) <= target_wave_idx:
+        new_waves.append([])
 
     # Add to target wave
-    new_waves = current_waves.copy()
     new_waves[target_wave_idx] = [*new_waves[target_wave_idx], new_id]
 
     return new_waves
