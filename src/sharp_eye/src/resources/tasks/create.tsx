@@ -1,10 +1,13 @@
 import { useCustomMutation, useNavigation } from "@refinedev/core";
 import { Create } from "@refinedev/antd";
-import { Form, Input, Button } from "antd";
-import { SendOutlined } from "@ant-design/icons";
+import { Form, Input, Button, Checkbox, Space, Typography, Tooltip } from "antd";
+import { SendOutlined, QuestionCircleOutlined } from "@ant-design/icons";
+
+const { Text } = Typography;
 
 interface TaskFormValues {
   description: string;
+  no_confirm?: boolean;
 }
 
 export const TaskCreate: React.FC = () => {
@@ -17,7 +20,10 @@ export const TaskCreate: React.FC = () => {
       {
         url: "/api/tasks",
         method: "post",
-        values: { description: values.description },
+        values: {
+          description: values.description,
+          require_review: values.no_confirm ? false : undefined,
+        },
       },
       {
         onSuccess: (response) => {
@@ -45,6 +51,16 @@ export const TaskCreate: React.FC = () => {
             rows={4}
             placeholder="Describe what you want the orchestrator to do..."
           />
+        </Form.Item>
+        <Form.Item name="no_confirm" valuePropName="checked">
+          <Checkbox>
+            <Space>
+              <Text>Skip manual review (auto-approve decomposition plan)</Text>
+              <Tooltip title="If enabled, the task will automatically approve the decomposition plan without waiting for manual review">
+                <QuestionCircleOutlined style={{ color: "#999" }} />
+              </Tooltip>
+            </Space>
+          </Checkbox>
         </Form.Item>
         <Form.Item>
           <Button

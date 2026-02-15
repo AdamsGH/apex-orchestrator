@@ -26,6 +26,7 @@ from big_brain.graph.validation import (
     validate_wave_ordering,
     validate_file_paths,
 )
+from big_brain.workers.git_isolation import cleanup_all_worktrees
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +232,73 @@ async def get_task_status(run_id: str, request: Request) -> TaskResponse:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve task state: {str(e)}")
 
 
+@router.patch("/{run_id}")
+async def update_task_status(run_id: str, request: Request) -> dict:
+    """Update task status (e.g., cancel a task).
+
+    Args:
+        run_id: Unique task run identifier
+        request: FastAPI request object for accessing app state
+
+    Returns:
+        Confirmation message with updated status
+
+    Raises:
+        HTTPException: If task not found or invalid status
+    """
+    if run_id not in request.app.state.runs:
+        logger.warning(f"Task {run_id} not found for status update")
+        raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
+
+    # Parse request body
+    body = await request.json()
+    new_status = body.get("status")
+
+    if not new_status:
+        raise HTTPException(status_code=400, detail="Missing 'status' field in request body")
+
+    # Validate status value
+    if new_status == "canceled":
+        # Check if task is still running (in tasks dict)
+        if hasattr(request.app.state, "tasks") and run_id in request.app.state.tasks:
+            task = request.app.state.tasks[run_id]
+            if not task.done():
+                # Cancel the running task
+                task.cancel()
+                logger.info(f"Cancelled running task {run_id}")
+                # Clean up task reference
+                del request.app.state.tasks[run_id]
+
+        # Cleanup any stale worktrees
+        try:
+            from big_brain.config import config
+            await cleanup_all_worktrees(config.workspace_root)
+        except Exception as e:
+            logger.warning(f"Failed to cleanup worktrees on task cancellation: {e}")
+
+        # Update state to CANCELLED in checkpointer
+        try:
+            config = {"configurable": {"thread_id": run_id}}
+            snapshot = await request.app.state.graph.aget_state(config)
+            if snapshot and snapshot.values:
+                state = snapshot.values.copy()
+                state["status"] = TaskStatus.CANCELLED
+                state["messages"] = state.get("messages", []) + [f"Task cancelled by user"]
+                await request.app.state.graph.aupdate_state(config, state)
+                logger.info(f"Updated task {run_id} status to CANCELLED")
+        except Exception as e:
+            logger.error(f"Failed to update cancelled state for {run_id}: {e}")
+            raise HTTPException(status_code=500, detail=f"Failed to update task status: {str(e)}")
+
+        return {
+            "message": f"Task {run_id} cancelled successfully",
+            "run_id": run_id,
+            "status": "canceled"
+        }
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported status value: {new_status}")
+
+
 @router.delete("/{run_id}")
 async def cancel_task(run_id: str, request: Request) -> dict:
     """Cancel a running task by cancelling its asyncio.Task.
@@ -249,27 +317,41 @@ async def cancel_task(run_id: str, request: Request) -> dict:
         logger.warning(f"Task {run_id} not found for cancellation")
         raise HTTPException(status_code=404, detail=f"Task {run_id} not found")
 
-    # Check if task is still running
+    # Check if task is still running (in tasks dict)
     if not hasattr(request.app.state, "tasks") or run_id not in request.app.state.tasks:
-        logger.warning(f"Task {run_id} is not running (already completed or failed)")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Task {run_id} is not running and cannot be cancelled"
-        )
+        logger.info(f"Task {run_id} is not in running tasks, but exists in runs - already completed or in review")
+        # Task is already completed or in review state - just remove from runs
+        del request.app.state.runs[run_id]
+        return {
+            "message": f"Task {run_id} removed from tracking",
+            "run_id": run_id,
+            "status": "removed"
+        }
 
     # Get the asyncio.Task and cancel it
     task = request.app.state.tasks[run_id]
 
     if task.done():
-        logger.info(f"Task {run_id} already completed, cannot cancel")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Task {run_id} has already completed"
-        )
+        logger.info(f"Task {run_id} already completed, removing from tracking")
+        # Clean up references
+        del request.app.state.tasks[run_id]
+        del request.app.state.runs[run_id]
+        return {
+            "message": f"Task {run_id} already completed, removed from tracking",
+            "run_id": run_id,
+            "status": "completed"
+        }
 
     # Cancel the task
     task.cancel()
     logger.info(f"Cancelled task {run_id}")
+
+    # Cleanup any stale worktrees
+    try:
+        from big_brain.config import config
+        await cleanup_all_worktrees(config.workspace_root)
+    except Exception as e:
+        logger.warning(f"Failed to cleanup worktrees on task cancellation: {e}")
 
     # Clean up references
     del request.app.state.tasks[run_id]
@@ -344,7 +426,8 @@ async def update_subtask(
     # Validate file paths if files were updated
     if "files" in update_dict:
         from pathlib import Path
-        workspace = Path("/home/adams/projects/memes-bot")  # TODO: Get from config
+        from big_brain.config import config
+        workspace = Path(config.workspace_root)
         is_valid, errors = validate_file_paths(updated_subtask["files"], workspace)
         if not is_valid:
             raise HTTPException(status_code=400, detail=f"Invalid file paths: {'; '.join(errors)}")
@@ -437,7 +520,8 @@ async def create_subtask(
 
     # Validate file paths
     from pathlib import Path
-    workspace = Path("/home/adams/projects/memes-bot")  # TODO: Get from config
+    from big_brain.config import config
+    workspace = Path(config.workspace_root)
     is_valid, errors = validate_file_paths(new_subtask.files, workspace)
     if not is_valid:
         raise HTTPException(status_code=400, detail=f"Invalid file paths: {'; '.join(errors)}")
@@ -720,11 +804,19 @@ async def approve_plan(
         await request.app.state.graph.aupdate_state(config, state_update)
 
         logger.info(f"Plan approved for task {run_id}, resuming execution")
+        logger.info(f"[DEBUG] Current state before resume: status={state_update.get('status')}, validation_errors={state_update.get('validation_errors')}")
 
         # Resume graph execution from current state
         # Graph will continue from execute node
         try:
-            result = await request.app.state.graph.ainvoke(None, config)
+            # Use astream to continue from current state
+            logger.info(f"[DEBUG] Resuming graph with astream for task {run_id}")
+            async for event in request.app.state.graph.astream(None, config):
+                logger.debug(f"[DEBUG] Graph event: {event}")
+            
+            # Get final state after resume
+            final_snapshot = await request.app.state.graph.aget_state(config)
+            result = final_snapshot.values if final_snapshot else {}
             logger.info(f"Graph resumed for task {run_id}, final status: {result.get('status')}")
 
             # Get final state after resume

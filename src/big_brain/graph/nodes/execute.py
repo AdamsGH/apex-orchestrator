@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 async def execute_node(state: OrchestratorState) -> dict[str, Any]:
     """Prepare current wave for execution with git worktree isolation.
 
-    1. Finds the first wave with pending subtasks
+    1. Finds the first wave with subtasks that don't have results yet
     2. Creates a git worktree per subtask for parallel isolation
     3. Marks subtasks as RUNNING with worktree_path attached
     4. Returns updated state (dispatch happens via route_after_execute)
@@ -27,6 +27,7 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
     """
     waves = state.get("waves", [])
     subtasks = list(state.get("subtasks", []))
+    results = state.get("results", {})
 
     if not waves or not subtasks:
         logger.warning("No waves or subtasks found in state")
@@ -35,12 +36,12 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
             "messages": ["No subtasks to execute — skipping to validate"],
         }
 
-    # Find the current wave: first wave with at least one pending subtask
+    # Find the current wave: first wave with at least one subtask without results
     current_wave_idx = None
     for idx, wave in enumerate(waves):
         for subtask_id in wave:
-            subtask = next((st for st in subtasks if st["id"] == subtask_id), None)
-            if subtask and subtask["status"] == SubTaskStatus.PENDING:
+            # Check if this subtask already has results (completed)
+            if subtask_id not in results:
                 current_wave_idx = idx
                 break
         if current_wave_idx is not None:
@@ -53,7 +54,11 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
             "messages": ["All waves completed — moving to validation"],
         }
 
-    current_wave = waves[current_wave_idx]
+    # Filter current wave to only include subtasks without results
+    current_wave = [
+        subtask_id for subtask_id in waves[current_wave_idx]
+        if subtask_id not in results
+    ]
     wave_size = len(current_wave)
     logger.info("Executing wave %d/%d with %d subtasks", current_wave_idx + 1, len(waves), wave_size)
 
@@ -61,20 +66,22 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
     workspace = config.workspace_root
     worktree_map: dict[int, str] = {}
 
-    if wave_size > 1:
-        # Multiple subtasks → each gets its own worktree
-        for subtask_id in current_wave:
-            try:
-                wt_path = await create_worktree(workspace, subtask_id)
-                worktree_map[subtask_id] = wt_path
-                logger.debug("Worktree for subtask %d: %s", subtask_id, wt_path)
-            except Exception as e:
-                logger.error("Failed to create worktree for subtask %d: %s", subtask_id, e)
-                # Fall back to shared workspace for this subtask
-                worktree_map[subtask_id] = workspace
-    else:
-        # Single subtask → no isolation needed, use main workspace
-        worktree_map[current_wave[0]] = workspace
+    # Always create worktrees for isolation, even for single subtasks
+    logger.info("Creating %d worktree(s) for isolated execution", wave_size)
+    for subtask_id in current_wave:
+        # Skip if this subtask already succeeded (shouldn't be in current_wave, but defensive)
+        if subtask_id in results and results[subtask_id].get("success"):
+            logger.info("Skipping subtask %d (already succeeded)", subtask_id)
+            continue
+        try:
+            wt_path = await create_worktree(workspace, subtask_id)
+            worktree_map[subtask_id] = wt_path
+            logger.info("✓ Worktree for subtask %d: %s", subtask_id, wt_path)
+        except Exception as e:
+            logger.error("✗ Failed to create worktree for subtask %d: %s", subtask_id, e)
+            # Fall back to shared workspace for this subtask
+            worktree_map[subtask_id] = workspace
+            logger.warning("Falling back to shared workspace for subtask %d", subtask_id)
 
     # Update subtasks in current wave to RUNNING status with worktree path
     # If this is a retry, add validation feedback to help workers fix issues

@@ -125,6 +125,7 @@ export const DatabaseStats: React.FC = () => {
               valueStyle={{
                 color: (dbStats?.db_size_mb ?? 0) > 100 ? "#ff4d4f" : "#52c41a",
               }}
+              style={{ textAlign: "center" }}
             />
           </Col>
           <Col xs={24} sm={8}>
@@ -135,6 +136,7 @@ export const DatabaseStats: React.FC = () => {
               valueStyle={{
                 color: (dbStats?.checkpoint_count ?? 0) > 100 ? "#faad14" : "#1890ff",
               }}
+              style={{ textAlign: "center" }}
             />
           </Col>
           <Col xs={24} sm={8}>
@@ -142,6 +144,7 @@ export const DatabaseStats: React.FC = () => {
               title="Threads"
               value={dbStats?.thread_count ?? 0}
               prefix={<FolderOpenOutlined />}
+              style={{ textAlign: "center" }}
             />
           </Col>
         </Row>

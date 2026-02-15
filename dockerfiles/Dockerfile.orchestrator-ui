@@ -7,13 +7,13 @@ RUN apk add --no-cache wget
 WORKDIR /app
 
 # Copy package files first
-COPY apex/src/sharp_eye/package.json /app/
+COPY src/sharp_eye/package.json /app/
 
 # Install dependencies
 RUN npm install
 
 # Copy rest of the code
-COPY apex/src/sharp_eye /app
+COPY src/sharp_eye /app
 
 # Expose port
 EXPOSE 5174

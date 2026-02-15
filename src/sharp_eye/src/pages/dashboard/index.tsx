@@ -10,6 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { DatabaseStats } from "../../components/DatabaseStats";
+import { RAGStats } from "../../components/RAGStats";
 
 const { Title } = Typography;
 
@@ -27,6 +28,7 @@ export const DashboardPage: React.FC = () => {
   const { data: runsData, isLoading: runsLoading } = useList({
     resource: "tasks",
     pagination: { pageSize: 5 },
+    sorters: [{ field: "created_at", order: "desc" }],
     queryOptions: {
       refetchInterval: 3000, // Auto-refresh tasks every 3 seconds
     },
@@ -90,9 +92,14 @@ export const DashboardPage: React.FC = () => {
         </Col>
       </Row>
 
-      <div style={{ marginTop: 16 }}>
-        <DatabaseStats />
-      </div>
+      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+        <Col xs={24} xl={12}>
+          <DatabaseStats />
+        </Col>
+        <Col xs={24} xl={12}>
+          <RAGStats />
+        </Col>
+      </Row>
 
       <Card title="Recent Runs" style={{ marginTop: 16 }} loading={runsLoading}>
         <Table
@@ -101,7 +108,7 @@ export const DashboardPage: React.FC = () => {
           pagination={false}
           size="small"
           onRow={(record) => ({
-            onClick: () => navigate(`/tasks/show/${record.run_id}`),
+            onClick: () => navigate(`/tasks/show/${record.run_id}`, { state: { fromDashboard: true } }),
             style: { cursor: "pointer" },
           })}
           rowClassName="dashboard-table-row"

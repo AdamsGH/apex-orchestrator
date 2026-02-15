@@ -53,19 +53,21 @@ services:
 
   orchestrator:
     build:
-      context: ${WORKSPACE_PATH:-..}
-      dockerfile: ${DOCKERFILE_PATH:-apex/dockerfiles/Dockerfile.orchestrator}
-    container_name: orchestrator-brain # 🧠 LangGraph + FastAPI + Aider
+      context: .
+      dockerfile: dockerfiles/Dockerfile.orchestrator
+    container_name: orchestrator-brain # 🧠 LangGraph + FastAPI 
     ports:
       - "7352:8585"
     volumes:
-      - ./src/big_brain:/app/big_brain:rw
+      - ./src/big_brain:/app/big_brain:ro
       # Mount workspace for code analysis and execution
       # For submodule: ../ = project root
       # For standalone: set WORKSPACE_PATH to target project
       - ${WORKSPACE_PATH:-../}:/workspace:rw
       # Persistent checkpointer database
       - checkpointer_data:/data
+      # Docker socket for accessing container logs
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       qdrant:
         condition: service_healthy
@@ -88,7 +90,7 @@ services:
       - WORKER_MAX_RETRIES=${WORKER_MAX_RETRIES:-3}
       - WORKER_MAX_OUTPUT_TOKENS=${WORKER_MAX_OUTPUT_TOKENS:-8000}
       - WORKER_TIMEOUT=${WORKER_TIMEOUT:-600}
-      - WORKER_MAX_ITERATION=${WORKER_MAX_ITERATION:-3}
+      - WORKER_MAX_ITERATION=${WORKER_MAX_ITERATION:-15}
       - MCP_TIMEOUT=${MCP_TIMEOUT:-30.0}
       - MCP_MAX_RETRIES=${MCP_MAX_RETRIES:-3}
       - VALIDATION_MAX_TOKENS=${VALIDATION_MAX_TOKENS:-1000}
@@ -109,8 +111,8 @@ services:
 
   orchestrator-ui:
     build:
-      context: ..
-      dockerfile: apex/dockerfiles/Dockerfile.orchestrator-ui
+      context: .
+      dockerfile: dockerfiles/Dockerfile.orchestrator-ui
     container_name: orchestrator-eye # 👁️ Refine + React Flow
     ports:
       - "7353:5174"

@@ -222,6 +222,49 @@ class GitStashEntry(BaseModel):
     date: str = Field(..., description="Stash creation date")
 
 
+class GitInfoResponse(BaseModel):
+    """Aggregated git repository information."""
+    success: bool = Field(True, description="Whether the request succeeded")
+    current_branch: str = Field(..., description="Current git branch")
+    recent_commits: list[GitCommitResponse] = Field(default_factory=list, description="Recent commits")
+    file_changes: list[GitFileChangeResponse] = Field(default_factory=list, description="Changed files")
+    remote_url: Optional[str] = Field(None, description="Remote origin URL")
+    has_remote: bool = Field(False, description="Whether remote origin is configured")
+    error: Optional[str] = Field(None, description="Error message if request failed")
+
+
+class GitCommitRequest(BaseModel):
+    """Request to create a git commit."""
+    message: str = Field(..., min_length=1, max_length=5000, description="Commit message")
+    files: list[str] = Field(..., min_items=1, description="List of file paths to stage and commit")
+
+
+class GitCommitCreateResponse(BaseModel):
+    """Response for git commit creation."""
+    success: bool = Field(..., description="Whether commit was created")
+    commit_hash: Optional[str] = Field(None, description="Full commit hash")
+    short_hash: Optional[str] = Field(None, description="Short commit hash")
+    message: str = Field(..., description="Commit message")
+    files_committed: list[str] = Field(default_factory=list, description="Files included in commit")
+    error: Optional[str] = Field(None, description="Error message if failed")
+
+
+class GitPullRequestRequest(BaseModel):
+    """Request to create a GitHub pull request."""
+    title: str = Field(..., min_length=1, max_length=200, description="PR title")
+    description: str = Field(default="", description="PR description/body")
+    base_branch: str = Field(default="main", description="Base branch to merge into")
+
+
+class GitPullRequestResponse(BaseModel):
+    """Response for GitHub PR creation."""
+    success: bool = Field(..., description="Whether PR was created")
+    pr_url: Optional[str] = Field(None, description="URL to the created pull request")
+    pr_number: Optional[int] = Field(None, description="Pull request number")
+    title: str = Field(..., description="PR title")
+    error: Optional[str] = Field(None, description="Error message if failed")
+
+
 # Review/Edit Models
 
 class SubTaskUpdateRequest(BaseModel):

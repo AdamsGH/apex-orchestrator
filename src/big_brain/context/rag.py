@@ -53,6 +53,20 @@ class QdrantRAG:
         self.vector_size = vector_size
         self._client: AsyncQdrantClient | None = None
 
+    @property
+    def client(self) -> AsyncQdrantClient:
+        """Get the Qdrant client instance (creates if needed).
+        
+        Note: This is a synchronous property that returns the client instance.
+        The client itself is async, so you still need to await its methods.
+        """
+        if self._client is None:
+            self._client = AsyncQdrantClient(
+                url=self.url,
+                api_key=self.api_key,
+            )
+        return self._client
+
     async def _get_client(self) -> AsyncQdrantClient:
         """Lazily create and return the async Qdrant client."""
         if self._client is None:

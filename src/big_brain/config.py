@@ -1,3 +1,4 @@
+# Test worktree cleanup
 """APEX configuration — models, paths, keys."""
 from __future__ import annotations
 

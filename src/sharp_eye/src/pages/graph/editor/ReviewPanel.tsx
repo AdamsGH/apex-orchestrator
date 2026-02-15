@@ -1,4 +1,4 @@
-import { Card, Space, Typography, Button, Modal, Tag, Divider, Alert } from "antd";
+import { Card, Space, Typography, Button, Tag, Divider, Alert, App } from "antd";
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -12,7 +12,6 @@ import { SubTaskModal } from "./SubTaskModal";
 import { WaveReorganizer } from "./WaveReorganizer";
 
 const { Title, Text } = Typography;
-const { confirm } = Modal;
 
 interface ReviewPanelProps {
   runId: string;
@@ -29,6 +28,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   waves,
   onEditingChange,
 }) => {
+  const { modal } = App.useApp();
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [reorganizeModalVisible, setReorganizeModalVisible] = useState(false);
   const { approvePlan, isApproving } = useReviewState(runId);
@@ -45,7 +45,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   }
 
   const handleApprove = () => {
-    confirm({
+    modal.confirm({
       title: "Approve Decomposition Plan?",
       icon: <CheckCircleOutlined />,
       content: (
@@ -67,7 +67,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   };
 
   const handleReject = () => {
-    confirm({
+    modal.confirm({
       title: "Reject Decomposition Plan?",
       icon: <CloseCircleOutlined style={{ color: "#ff4d4f" }} />,
       content: (

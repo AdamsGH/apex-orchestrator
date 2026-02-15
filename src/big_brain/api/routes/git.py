@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 from big_brain.config import config
 from big_brain.workers.git_isolation import _run_git
@@ -16,6 +18,11 @@ from big_brain.api.models import (
     GitCommitResponse,
     GitFileChangeResponse,
     GitStashEntry,
+    GitInfoResponse,
+    GitCommitRequest,
+    GitCommitCreateResponse,
+    GitPullRequestRequest,
+    GitPullRequestResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -517,7 +524,7 @@ async def get_branch_diff(branch: str, base_branch: str = "master"):
         raise HTTPException(500, f"Git branch diff failed: {str(e)}")
 
 
-@router.delete("/branches/{branch_name}")
+@router.delete("/branches/{branch_name:path}")
 async def delete_branch(branch_name: str, force: bool = False):
     """Delete a git branch.
 
@@ -779,3 +786,392 @@ async def drop_stash(index: int = Query(0, description="Stash index to drop")):
     except Exception as e:
         logger.error(f"Git stash drop error: {e}", exc_info=True)
         raise HTTPException(500, f"Git stash drop failed: {str(e)}")
+
+
+@router.post("/revert-file")
+async def revert_file(file_path: str):
+    """Revert changes to a specific file (restore from HEAD).
+
+    Discards all changes (staged and unstaged) to the specified file,
+    restoring it to the state of the current HEAD commit.
+
+    Args:
+        file_path: Path to the file to revert (relative to workspace root)
+
+    Returns:
+        Success message
+
+    Raises:
+        HTTPException: If file doesn't exist or git operation fails
+    """
+    workspace = config.workspace_root
+
+    # Validate file path (prevent path traversal)
+    if ".." in file_path or file_path.startswith("/"):
+        raise HTTPException(400, "Invalid file path")
+
+    full_path = Path(workspace) / file_path
+    if not full_path.exists():
+        raise HTTPException(404, f"File not found: {file_path}")
+
+    try:
+        # Use git restore to revert the file to HEAD state
+        # --staged: unstage the file if it's staged
+        # --worktree: restore working tree version
+        rc, output, stderr = await _run_git(
+            "restore", "--source=HEAD", "--staged", "--worktree", file_path,
+            cwd=workspace
+        )
+
+        if rc != 0:
+            raise HTTPException(400, f"Failed to revert file: {stderr}")
+
+        logger.info(f"Reverted file: {file_path}")
+        return {
+            "message": f"File reverted successfully: {file_path}",
+            "file_path": file_path,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Git revert file error for {file_path}: {e}", exc_info=True)
+        raise HTTPException(500, f"Git revert file failed: {str(e)}")
+
+
+@router.post("/revert-files")
+async def revert_files(file_paths: list[str]):
+    """Revert changes to multiple files (restore from HEAD).
+
+    Batch operation to revert multiple files at once.
+
+    Args:
+        file_paths: List of file paths to revert
+
+    Returns:
+        Results for each file (success/failure)
+    """
+    workspace = config.workspace_root
+    results = []
+
+    for file_path in file_paths:
+        # Validate file path
+        if ".." in file_path or file_path.startswith("/"):
+            results.append({
+                "file_path": file_path,
+                "success": False,
+                "error": "Invalid file path",
+            })
+            continue
+
+        full_path = Path(workspace) / file_path
+        if not full_path.exists():
+            results.append({
+                "file_path": file_path,
+                "success": False,
+                "error": "File not found",
+            })
+            continue
+
+        try:
+            rc, _, stderr = await _run_git(
+                "restore", "--source=HEAD", "--staged", "--worktree", file_path,
+                cwd=workspace
+            )
+
+            if rc != 0:
+                results.append({
+                    "file_path": file_path,
+                    "success": False,
+                    "error": stderr,
+                })
+            else:
+                results.append({
+                    "file_path": file_path,
+                    "success": True,
+                })
+                logger.info(f"Reverted file: {file_path}")
+
+        except Exception as e:
+            logger.error(f"Failed to revert {file_path}: {e}")
+            results.append({
+                "file_path": file_path,
+                "success": False,
+                "error": str(e),
+            })
+
+    success_count = sum(1 for r in results if r["success"])
+    return {
+        "message": f"Reverted {success_count}/{len(file_paths)} files",
+        "results": results,
+    }
+
+
+@router.get("/info", response_model=GitInfoResponse)
+async def get_git_info():
+    """Get aggregated git repository information.
+
+    Combines status, commits, and remote info in one response.
+
+    Returns:
+        GitInfoResponse with branch, commits, changes, and remote info
+
+    Raises:
+        HTTPException: If git commands fail
+    """
+    workspace = Path(config.workspace_root)
+
+    try:
+        # Get current branch
+        rc, branch, stderr = await _run_git(
+            "rev-parse", "--abbrev-ref", "HEAD",
+            cwd=workspace
+        )
+        if rc != 0:
+            return GitInfoResponse(
+                success=False,
+                current_branch="unknown",
+                error=f"Failed to get current branch: {stderr}"
+            )
+
+        branch = branch.strip()
+
+        # Get recent commits (last 10)
+        rc, log_out, stderr = await _run_git(
+            "log",
+            "-10",
+            "--pretty=format:%H|%h|%s|%an|%ai",
+            "--shortstat",
+            cwd=workspace
+        )
+        recent_commits = []
+        if rc == 0:
+            recent_commits = _parse_commit_log(log_out)
+
+        # Get changed files
+        file_changes = await _get_file_changes_with_stats(workspace)
+
+        # Get remote URL
+        rc, remote_url, _ = await _run_git(
+            "remote", "get-url", "origin",
+            cwd=workspace
+        )
+        has_remote = rc == 0
+        remote_url = remote_url.strip() if has_remote else None
+
+        return GitInfoResponse(
+            success=True,
+            current_branch=branch,
+            recent_commits=recent_commits,
+            file_changes=file_changes,
+            remote_url=remote_url,
+            has_remote=has_remote,
+        )
+
+    except Exception as e:
+        logger.error(f"Git info error: {e}", exc_info=True)
+        return GitInfoResponse(
+            success=False,
+            current_branch="unknown",
+            error=str(e)
+        )
+
+
+@router.post("/commit", response_model=GitCommitCreateResponse)
+async def create_commit(request: GitCommitRequest) -> GitCommitCreateResponse:
+    """Create a git commit with specified files.
+
+    Args:
+        request: Commit request with message and files to stage
+
+    Returns:
+        GitCommitCreateResponse with commit hash and details
+    """
+    workspace = Path(config.workspace_root)
+
+    try:
+        # Validate files exist
+        for file_path in request.files:
+            full_path = workspace / file_path
+            if not full_path.exists():
+                return GitCommitCreateResponse(
+                    success=False,
+                    message=request.message,
+                    error=f"File not found: {file_path}"
+                )
+
+        # Stage files
+        for file_path in request.files:
+            rc, _, stderr = await _run_git(
+                "add", file_path,
+                cwd=workspace
+            )
+            if rc != 0:
+                return GitCommitCreateResponse(
+                    success=False,
+                    message=request.message,
+                    error=f"Failed to stage {file_path}: {stderr}"
+                )
+
+        # Create commit
+        rc, _, stderr = await _run_git(
+            "commit", "-m", request.message,
+            cwd=workspace
+        )
+        if rc != 0:
+            return GitCommitCreateResponse(
+                success=False,
+                message=request.message,
+                error=f"Failed to create commit: {stderr}"
+            )
+
+        # Get commit hash
+        rc, commit_hash, _ = await _run_git(
+            "rev-parse", "HEAD",
+            cwd=workspace
+        )
+        commit_hash = commit_hash.strip()
+        short_hash = commit_hash[:7] if len(commit_hash) >= 7 else commit_hash
+
+        logger.info(f"Created commit {short_hash}: {request.message}")
+
+        return GitCommitCreateResponse(
+            success=True,
+            commit_hash=commit_hash,
+            short_hash=short_hash,
+            message=request.message,
+            files_committed=request.files,
+        )
+
+    except Exception as e:
+        logger.error(f"Create commit error: {e}", exc_info=True)
+        return GitCommitCreateResponse(
+            success=False,
+            message=request.message,
+            error=str(e)
+        )
+
+
+@router.post("/pull-request", response_model=GitPullRequestResponse)
+async def create_pull_request(request: GitPullRequestRequest) -> GitPullRequestResponse:
+    """Create a GitHub pull request for the current branch.
+
+    Args:
+        request: PR request with title, description, and base branch
+
+    Returns:
+        GitPullRequestResponse with PR URL and number
+
+    Raises:
+        Requires GITHUB_TOKEN environment variable
+    """
+    workspace = Path(config.workspace_root)
+
+    try:
+        # Get current branch
+        rc, current_branch, stderr = await _run_git(
+            "rev-parse", "--abbrev-ref", "HEAD",
+            cwd=workspace
+        )
+        if rc != 0:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error=f"Failed to get current branch: {stderr}"
+            )
+
+        current_branch = current_branch.strip()
+
+        # Check not on base branch
+        if current_branch == request.base_branch:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error=f"Cannot create PR from {request.base_branch} to {request.base_branch}"
+            )
+
+        # Get remote URL
+        rc, remote_url, _ = await _run_git(
+            "remote", "get-url", "origin",
+            cwd=workspace
+        )
+        if rc != 0:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error="No remote URL found. Cannot create PR without remote."
+            )
+
+        remote_url = remote_url.strip()
+
+        # Parse GitHub owner/repo from URL
+        if "github.com" not in remote_url:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error="Only GitHub repositories are supported"
+            )
+
+        # Handle both HTTPS and SSH URLs
+        repo_part = remote_url.replace("git@github.com:", "").replace("https://github.com/", "").replace(".git", "")
+        parts = repo_part.split("/")
+        if len(parts) < 2:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error=f"Invalid GitHub URL format: {remote_url}"
+            )
+
+        owner, repo = parts[0], parts[1]
+
+        # Get GitHub token from environment
+        github_token = os.getenv("GITHUB_TOKEN")
+        if not github_token:
+            return GitPullRequestResponse(
+                success=False,
+                title=request.title,
+                error="GITHUB_TOKEN environment variable not set"
+            )
+
+        # Create PR via GitHub API
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/pulls"
+        headers = {
+            "Authorization": f"token {github_token}",
+            "Accept": "application/vnd.github.v3+json",
+        }
+
+        pr_data = {
+            "title": request.title,
+            "body": request.description,
+            "head": current_branch,
+            "base": request.base_branch,
+        }
+
+        async with httpx.AsyncClient() as client:
+            response = await client.post(api_url, json=pr_data, headers=headers, timeout=30.0)
+
+            if response.status_code == 201:
+                pr_info = response.json()
+                logger.info(f"Created PR #{pr_info['number']}: {request.title}")
+                return GitPullRequestResponse(
+                    success=True,
+                    pr_url=pr_info["html_url"],
+                    pr_number=pr_info["number"],
+                    title=request.title,
+                )
+            else:
+                error_data = response.json()
+                error_msg = error_data.get("message", "Unknown error")
+                return GitPullRequestResponse(
+                    success=False,
+                    title=request.title,
+                    error=f"GitHub API error: {error_msg}"
+                )
+
+    except Exception as e:
+        logger.error(f"Create PR error: {e}", exc_info=True)
+        return GitPullRequestResponse(
+            success=False,
+            title=request.title,
+            error=str(e)
+        )

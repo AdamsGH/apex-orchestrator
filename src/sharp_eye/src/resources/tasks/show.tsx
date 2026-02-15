@@ -1,7 +1,9 @@
-import { useShow, useDelete } from "@refinedev/core";
+import { useShow, useUpdate } from "@refinedev/core";
 import { Show } from "@refinedev/antd";
 import { Descriptions, Tabs, Button, Typography, Popconfirm, App } from "antd";
-import { StopOutlined } from "@ant-design/icons";
+import { StopOutlined, RedoOutlined } from "@ant-design/icons";
+import { useNavigate, useLocation } from "react-router-dom";
+import { useEffect } from "react";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
@@ -41,34 +43,70 @@ interface TaskData {
 
 export const TaskShow: React.FC = () => {
   const { message } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { query } = useShow({
     resource: "tasks",
     queryOptions: {
       refetchInterval: 1000, // Auto-refresh every second while viewing
     },
   });
-  const { mutate: deleteTask } = useDelete();
+  const { mutate: updateTask } = useUpdate();
 
   const task = query?.data?.data as TaskData | undefined;
-  const isRunning = task?.status && !["done", "failed"].includes(task.status);
+  const isRunning = task?.status && !["done", "failed", "canceled"].includes(task.status);
+
+  // Auto-navigate to graph when task status is REVIEWING - only from dashboard
+  useEffect(() => {
+    const fromDashboard = location.state?.fromDashboard === true;
+    if (task?.status === "reviewing" && task?.run_id && fromDashboard) {
+      navigate(`/graph/${task.run_id}`);
+    }
+  }, [task?.status, task?.run_id, navigate, location.state]);
 
   const handleCancel = () => {
     if (!task?.run_id) return;
 
-    deleteTask(
+    updateTask(
       {
         resource: "tasks",
         id: task.run_id,
+        values: { status: "canceled" },
       },
       {
         onSuccess: () => {
-          message.success("Task cancellation requested");
+          message.success("Task canceled successfully");
         },
         onError: () => {
           message.error("Failed to cancel task");
         },
       }
     );
+  };
+
+  const handleRetry = async () => {
+    if (!task?.task_description) return;
+
+    try {
+      const response = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: task.task_description,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to create retry task");
+      }
+
+      const newTask = await response.json();
+      message.success(`Retry task created: ${newTask.run_id}`);
+      navigate(`/tasks/show/${newTask.run_id}`);
+    } catch (error) {
+      message.error("Failed to create retry task");
+      console.error("Retry error:", error);
+    }
   };
 
   return (
@@ -88,6 +126,15 @@ export const TaskShow: React.FC = () => {
                 Cancel Task
               </Button>
             </Popconfirm>
+          )}
+          {!isRunning && task?.status && (
+            <Button
+              type="primary"
+              icon={<RedoOutlined />}
+              onClick={handleRetry}
+            >
+              Retry
+            </Button>
           )}
         </>
       )}

@@ -71,6 +71,9 @@ htmlcov/
 *.bak
 *~
 
+# uv
+uv.lock
+
 # Local files (not for git)
 CONTEXT.md
 MIGRATION_CHECKLIST.md

@@ -1,15 +1,18 @@
 import { useList, useNavigation } from "@refinedev/core";
 import { List, ShowButton } from "@refinedev/antd";
-import { Table, Button, Space, Tag } from "antd";
+import { Table, Button, Space, Tag, Select } from "antd";
 import { PlusOutlined, EyeOutlined, ReloadOutlined } from "@ant-design/icons";
+import { useState } from "react";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 
 export const TaskList: React.FC = () => {
   const { create } = useNavigation();
+  const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
 
   const { data, isLoading, refetch } = useList({
     resource: "tasks",
+    sorters: [{ field: "created_at", order: sortOrder }],
     queryOptions: {
       refetchInterval: 2000, // Auto-refresh every 2 seconds
     },
@@ -21,6 +24,15 @@ export const TaskList: React.FC = () => {
     <List
       headerButtons={
         <>
+          <Select
+            value={sortOrder}
+            onChange={setSortOrder}
+            style={{ width: 160 }}
+            options={[
+              { label: "Newest First", value: "desc" },
+              { label: "Oldest First", value: "asc" },
+            ]}
+          />
           <Button
             icon={<ReloadOutlined />}
             onClick={() => refetch()}

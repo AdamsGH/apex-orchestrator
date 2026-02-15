@@ -10,6 +10,7 @@ from pathlib import Path
 
 from big_brain.config import config
 from big_brain.graph.state import OrchestratorState, PhaseMetrics, TaskStatus
+from big_brain.workers.git_isolation import cleanup_worktree
 
 logger = logging.getLogger(__name__)
 
@@ -18,10 +19,11 @@ async def commit_node(state: OrchestratorState) -> dict:
     """Create git commit with all changes.
 
     Steps:
-    1. Slugify task description for branch name
-    2. Create or checkout branch apex/{slug}
-    3. Stage all changed files
-    4. Create commit with task description
+    1. Cleanup worktrees from previous execution
+    2. Slugify task description for branch name
+    3. Create or checkout branch apex/{slug}
+    4. Stage all changed files
+    5. Create commit with task description
 
     Args:
         state: Current orchestrator state with results
@@ -32,6 +34,18 @@ async def commit_node(state: OrchestratorState) -> dict:
     start_time = time.time()
     messages: list[str] = ["Starting commit phase..."]
     
+    # Cleanup all worktrees from subtasks
+    workspace = config.workspace_root
+    subtasks = state.get("subtasks", [])
+    for subtask in subtasks:
+        worktree_path = subtask.get("worktree_path")
+        if worktree_path and worktree_path != workspace:
+            try:
+                await cleanup_worktree(worktree_path, workspace)
+                logger.info("Cleaned up worktree for subtask %d", subtask["id"])
+            except Exception as e:
+                logger.warning("Failed to cleanup worktree %s: %s", worktree_path, e)
+    
     # Collect all changed files
     changed_files: list[str] = []
     for result in state["results"].values():
@@ -39,8 +53,55 @@ async def commit_node(state: OrchestratorState) -> dict:
     
     changed_files = list(set(changed_files))  # Deduplicate
     
+    logger.info("Collected %d changed files from %d results", len(changed_files), len(state["results"]))
+    if changed_files:
+        logger.debug("Changed files: %s", changed_files[:10])
+    
+    # Fallback: detect changes directly from workspace if results are empty
+    if not changed_files:
+        logger.info("No changed_files in results, detecting changes from workspace...")
+        messages.append("Detecting changes from workspace...")
+        
+        try:
+            # Run git status --porcelain to detect changes
+            result = await asyncio.create_subprocess_exec(
+                "git",
+                "status",
+                "--porcelain",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=config.workspace_root,
+            )
+            stdout, stderr = await result.communicate()
+            
+            if result.returncode == 0:
+                # Parse git status output: "XY filename"
+                # X = index status, Y = working tree status
+                # We want files that are modified (M), added (A), or untracked (??)
+                status_output = stdout.decode().strip()
+                if status_output:
+                    for line in status_output.split("\n"):
+                        if len(line) >= 3:
+                            # Extract filename (skip first 3 chars: "XY ")
+                            filename = line[3:].strip()
+                            # Handle renamed files: "R  old -> new"
+                            if " -> " in filename:
+                                filename = filename.split(" -> ")[1]
+                            changed_files.append(filename)
+                    
+                    changed_files = list(set(changed_files))  # Deduplicate
+                    logger.info("Detected %d changed files from git status", len(changed_files))
+                    messages.append(f"Detected {len(changed_files)} changed files from workspace")
+                else:
+                    logger.info("git status returned no changes")
+            else:
+                logger.warning("git status failed: %s", stderr.decode())
+        except Exception as e:
+            logger.warning("Failed to detect changes from workspace: %s", e)
+    
     if not changed_files:
         messages.append("⚠️ No files to commit")
+        logger.warning("No files to commit - no changes detected in workspace")
         duration = time.time() - start_time
         phase_metric: PhaseMetrics = {
             "tokens_used": 0,
@@ -79,33 +140,42 @@ async def commit_node(state: OrchestratorState) -> dict:
         _, _ = await result.communicate()
         branch_exists = result.returncode == 0
         
-        # Create or checkout branch
+        # Delete and recreate branch if it exists (to avoid stale state)
         if branch_exists:
-            messages.append(f"Checking out existing branch {branch_name}...")
+            messages.append(f"Deleting stale branch {branch_name}...")
             result = await asyncio.create_subprocess_exec(
                 "git",
-                "checkout",
+                "branch",
+                "-D",
                 branch_name,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=config.workspace_root,
             )
-        else:
-            messages.append(f"Creating new branch {branch_name}...")
-            result = await asyncio.create_subprocess_exec(
-                "git",
-                "checkout",
-                "-b",
-                branch_name,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=config.workspace_root,
-            )
+            stdout, stderr = await result.communicate()
+            if result.returncode != 0:
+                logger.warning(f"Failed to delete branch {branch_name}: {stderr.decode()}")
+            else:
+                logger.info(f"Deleted stale branch {branch_name}")
+        
+        # Always create fresh branch from current HEAD
+        messages.append(f"Creating fresh branch {branch_name}...")
+        result = await asyncio.create_subprocess_exec(
+            "git",
+            "checkout",
+            "-b",
+            branch_name,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
+        )
         
         stdout, stderr = await result.communicate()
         if result.returncode != 0:
-            error_msg = f"Failed to checkout branch: {stderr.decode()}"
+            error_msg = f"Failed to create branch: {stderr.decode()}"
             logger.error(error_msg)
+            logger.debug(f"Git stdout: {stdout.decode()}")
+            logger.debug(f"Git returncode: {result.returncode}")
             messages.append(f"❌ {error_msg}")
             return {
                 "status": TaskStatus.FAILED,
@@ -116,6 +186,7 @@ async def commit_node(state: OrchestratorState) -> dict:
         
         # Stage files
         messages.append(f"Staging {len(changed_files)} files...")
+        logger.info("Staging %d files: %s", len(changed_files), changed_files[:5])
         result = await asyncio.create_subprocess_exec(
             "git",
             "add",
@@ -128,17 +199,82 @@ async def commit_node(state: OrchestratorState) -> dict:
         if result.returncode != 0:
             error_msg = f"Failed to stage files: {stderr.decode()}"
             logger.error(error_msg)
+            logger.debug(f"Git stdout: {stdout.decode()}")
+            logger.debug(f"Git returncode: {result.returncode}")
             messages.append(f"❌ {error_msg}")
             return {
                 "status": TaskStatus.FAILED,
                 "messages": messages,
             }
         
+        logger.info("✓ Files staged successfully")
         messages.append("✅ Files staged")
+        
+        # Verify git state before commit - check only staged changes
+        logger.debug("Checking staged changes before commit...")
+        result = await asyncio.create_subprocess_exec(
+            "git", "diff", "--cached", "--name-only",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
+        )
+        stdout, stderr = await result.communicate()
+        staged_output = stdout.decode().strip()
+        staged_files = staged_output.split('\n') if staged_output else []
+        staged_files = [f for f in staged_files if f]  # Filter empty strings
+        logger.debug(f"Staged files before commit: {staged_files}")
+
+        if not staged_files:
+            logger.warning("No staged changes found before commit")
+            messages.append("⚠️ No staged changes for commit (files might already be committed)")
+            duration = time.time() - start_time
+            phase_metric: PhaseMetrics = {
+                "tokens_used": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cost": 0.0,
+                "duration": duration,
+                "model": "",
+                "call_count": 0,
+            }
+            return {
+                "status": TaskStatus.FAILED,
+                "messages": messages,
+                "phase_metrics": {"commit": phase_metric},
+            }
         
         # Create commit
         commit_message = f"feat(apex): {state['task_description']}"
+
+        # Validate encoding
+        try:
+            commit_message.encode('utf-8')
+        except UnicodeEncodeError as e:
+            logger.error(f"Commit message encoding error: {e}")
+            messages.append(f"❌ Commit message contains invalid characters")
+            duration = time.time() - start_time
+            phase_metric: PhaseMetrics = {
+                "tokens_used": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cost": 0.0,
+                "duration": duration,
+                "model": "",
+                "call_count": 0,
+            }
+            return {
+                "status": TaskStatus.FAILED,
+                "messages": messages,
+                "phase_metrics": {"commit": phase_metric},
+            }
+
+        # Limit length (git branch names have limits)
+        if len(commit_message) > 200:
+            logger.warning(f"Commit message truncated from {len(commit_message)} to 200 chars")
+            commit_message = commit_message[:200]
+
         messages.append(f"Creating commit: {commit_message}")
+        logger.info("Creating commit with message: %s", commit_message)
 
         result = await asyncio.create_subprocess_exec(
             "git",
@@ -151,15 +287,26 @@ async def commit_node(state: OrchestratorState) -> dict:
         )
         stdout, stderr = await result.communicate()
         if result.returncode != 0:
-            error_msg = f"Failed to commit: {stderr.decode()}"
-            logger.error(error_msg)
-            messages.append(f"❌ {error_msg}")
-            return {
-                "status": TaskStatus.FAILED,
-                "messages": messages,
-            }
+            stdout_text = stdout.decode()
+            stderr_text = stderr.decode()
+            combined = (stdout_text + stderr_text).lower()
+            if "nothing to commit" in combined:
+                messages.append("✅ Changes already committed (via merge)")
+                logger.info("No new changes to commit (already committed)")
+                # Fall through to success
+            else:
+                error_msg = f"Failed to commit: {stderr_text or stdout_text}"
+                logger.error(error_msg)
+                logger.debug(f"Git stdout: {stdout_text}")
+                logger.debug(f"Git returncode: {result.returncode}")
+                messages.append(f"❌ {error_msg}")
+                return {
+                    "status": TaskStatus.FAILED,
+                    "messages": messages,
+                }
         
         commit_output = stdout.decode().strip()
+        logger.info("✓ Commit created: %s", commit_output)
         messages.append(f"✅ Committed: {commit_output}")
         messages.append(f"✅ All changes committed to branch {branch_name}")
 
@@ -182,11 +329,26 @@ async def commit_node(state: OrchestratorState) -> dict:
     
     except Exception as e:
         error_msg = f"Commit failed: {str(e)}"
-        logger.error(error_msg)
+        logger.error(error_msg, exc_info=True)  # Add exc_info=True to capture traceback
+        logger.debug(f"Exception type: {type(e).__name__}, repr: {repr(e)}")
         messages.append(f"❌ {error_msg}")
+        
+        # Add missing phase_metrics to match other nodes
+        duration = time.time() - start_time
+        phase_metric: PhaseMetrics = {
+            "tokens_used": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "cost": 0.0,
+            "duration": duration,
+            "model": "",
+            "call_count": 0,
+        }
+        
         return {
             "status": TaskStatus.FAILED,
             "messages": messages,
+            "phase_metrics": {"commit": phase_metric},
         }
 
 

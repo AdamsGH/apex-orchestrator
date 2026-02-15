@@ -1,5 +1,28 @@
+# Stage 1: Dependencies
+FROM python:3.12-slim as deps
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    gcc curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install UV
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /tmp
+
+# Copy dependency files and source for editable install
+COPY pyproject.toml README.md /tmp/
+COPY src/big_brain /tmp/src/big_brain
+
+# Install dependencies using UV (much faster than pip)
+# --system: install to system Python instead of venv
+RUN uv pip install --system --no-cache -e /tmp
+
+# Stage 2: Runtime
 FROM python:3.12-slim
 
+# Install runtime dependencies only
 RUN apt-get update && apt-get install -y \
     curl git \
     && rm -rf /var/lib/apt/lists/*
@@ -11,17 +34,14 @@ RUN git config --global --add safe.directory /workspace
 RUN git config --global user.email "apex@orchestrator.local" \
     && git config --global user.name "APEX Orchestrator"
 
-# Install from requirements.txt for consistency
-COPY apex/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt \
-    python-multipart \
-    && rm /tmp/requirements.txt
+# Copy Python packages from deps stage
+COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=deps /usr/local/bin /usr/local/bin
 
 WORKDIR /app
 
-COPY apex/src/big_brain /app/big_brain
-COPY apex/tests /app/tests
-COPY src /app/src
+# Copy only APEX code (not tests, not workspace src)
+COPY src/big_brain /app/big_brain
 
 ENV PYTHONPATH=/app
 ENV PYTHONUNBUFFERED=1

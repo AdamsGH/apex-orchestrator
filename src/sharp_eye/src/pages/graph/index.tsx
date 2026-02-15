@@ -17,6 +17,7 @@ import "./graph.css";
 import { GraphNode } from "./nodes/GraphNode";
 import { GraphControls } from "./GraphControls";
 import { ReviewPanel } from "./editor/ReviewPanel";
+import { LogsPanel } from "./LogsPanel";
 
 interface GraphData {
   nodes: {
@@ -149,6 +150,7 @@ const GraphContent: React.FC = () => {
           />
         )}
       </ReactFlow>
+      {runId && <LogsPanel runId={runId} />}
     </div>
   );
 };

@@ -11,6 +11,10 @@ export function readFile(relPath: string): string {
 }
 
 export function readFileAbs(absPath: string): string {
+  const normalized = path.resolve(absPath);
+  if (!normalized.startsWith(CONFIG.root)) {
+    throw new Error(`Access denied: ${absPath} is outside workspace`);
+  }
   if (!fs.existsSync(absPath)) {
     throw new Error(`FILE_NOT_FOUND: ${absPath}`);
   }

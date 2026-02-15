@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Table, Tag, Space, Button, Drawer, Typography, Empty } from "antd";
-import { FileOutlined, EyeOutlined } from "@ant-design/icons";
+import { useCustomMutation } from "@refinedev/core";
+import { Table, Tag, Space, Button, Drawer, Typography, Empty, Popconfirm, App } from "antd";
+import { FileOutlined, EyeOutlined, UndoOutlined } from "@ant-design/icons";
 import { GitDiffViewer } from "./GitDiffViewer";
 
 const { Text } = Typography;
@@ -22,12 +23,34 @@ interface Props {
 }
 
 export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
+  const { message } = App.useApp();
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
+  const { mutate: revertFile, isLoading: isReverting } = useCustomMutation();
 
   const handleViewDiff = (filePath: string) => {
     setSelectedFile(filePath);
     setDiffDrawerOpen(true);
+  };
+
+  const handleRevertFile = (filePath: string) => {
+    revertFile(
+      {
+        url: "/api/git/revert-file",
+        method: "post",
+        values: { file_path: filePath },
+      },
+      {
+        onSuccess: () => {
+          message.success(`File reverted successfully: ${filePath}`);
+          // Trigger git status refresh
+          window.dispatchEvent(new Event("git-status-changed"));
+        },
+        onError: (error: any) => {
+          message.error(error?.message || "Failed to revert file");
+        },
+      }
+    );
   };
 
   const columns = [
@@ -76,16 +99,35 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
     {
       title: "Actions",
       key: "actions",
-      width: 100,
+      width: 180,
       render: (_: any, record: GitFileChange) => (
-        <Button
-          size="small"
-          icon={<EyeOutlined />}
-          onClick={() => handleViewDiff(record.path)}
-          disabled={record.binary}
-        >
-          Diff
-        </Button>
+        <Space>
+          <Button
+            size="small"
+            icon={<EyeOutlined />}
+            onClick={() => handleViewDiff(record.path)}
+            disabled={record.binary}
+          >
+            Diff
+          </Button>
+          <Popconfirm
+            title="Revert file changes?"
+            description={`This will discard all changes to "${record.path}" and restore it from HEAD. This cannot be undone.`}
+            onConfirm={() => handleRevertFile(record.path)}
+            okText="Revert"
+            cancelText="Cancel"
+            okButtonProps={{ danger: true }}
+          >
+            <Button
+              size="small"
+              danger
+              icon={<UndoOutlined />}
+              loading={isReverting}
+            >
+              Revert
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ];

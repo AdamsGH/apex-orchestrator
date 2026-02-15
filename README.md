@@ -4,6 +4,29 @@
 
 ---
 
+## 🎯 Recent Updates (Feb 2026)
+
+### Git Changes UI ✅
+- Real-time monitoring of git status, branches, commits
+- Interactive diff viewer with split-view
+- Stash management (create/pop/apply/drop)
+- Branch operations (checkout, delete, compare)
+
+### Database Management ✅
+- Database size monitoring (auto-refresh every 5s)
+- Checkpoint cleanup strategies (keep_final_only, keep_last_n)
+- Thread details view with checkpoint counts
+- Reduced DB from 12GB to 0.11MB after cleanup
+
+### Graph Editor ✅
+- Review mode with manual approve/reject
+- Subtask editing (add/delete/reorder)
+- Wave reorganization with drag & drop
+- AI suggestions (fix_deps, optimize_waves, split, merge)
+- Undo/redo with 50-entry history
+
+---
+
 ## 📚 Documentation
 
 - 🚀 **[Getting Started](docs/getting-started.md)** — Set up and run your first task in 5 minutes
@@ -140,8 +163,9 @@ python -m big_brain "Fix N+1 query in users page" --verbose
 
 | Route | Description |
 |-------|-------------|
+| **Core** | |
 | `GET /health` | Health check |
-| `POST /tasks` | Create a new task |
+| `POST /tasks` | Create a new task (with optional `require_review`) |
 | `GET /tasks` | List tasks |
 | `GET /tasks/{id}` | Get task details |
 | `POST /runs` | Start a task run |
@@ -151,6 +175,29 @@ python -m big_brain "Fix N+1 query in users page" --verbose
 | `GET /skills` | List available skills |
 | `GET /stats` | Get usage statistics |
 | `GET /graph` | Get graph structure |
+| **Graph Editor** | |
+| `POST /tasks/{id}/approve` | Approve/reject plan |
+| `PUT /tasks/{id}/subtasks/{sid}` | Update subtask |
+| `POST /tasks/{id}/subtasks` | Create subtask |
+| `DELETE /tasks/{id}/subtasks/{sid}` | Delete subtask |
+| `PUT /tasks/{id}/waves` | Reorganize waves |
+| **Database** | |
+| `GET /database/stats` | Database size, checkpoints, threads |
+| `GET /database/details` | Thread list with checkpoint counts |
+| `POST /database/cleanup` | Cleanup old checkpoints |
+| **Git Operations** | |
+| `GET /git/status` | Git status (branch, files, ahead/behind) |
+| `GET /git/diff/{file}` | Unified diff for file |
+| `GET /git/branches` | List all branches |
+| `GET /git/commits` | Commit history |
+| `GET /git/branch-diff` | Changes in branch vs base |
+| `POST /git/checkout` | Switch branch |
+| `DELETE /git/branches/{name}` | Delete branch |
+| `GET /git/stash/list` | List stash entries |
+| `POST /git/stash/push` | Create stash |
+| `POST /git/stash/pop` | Pop stash |
+| `POST /git/stash/apply` | Apply stash |
+| `DELETE /git/stash/drop` | Drop stash |
 
 ## Configuration
 

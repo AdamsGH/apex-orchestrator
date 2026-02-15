@@ -21,7 +21,10 @@
     "react": "^18.2.0",
     "react-diff-viewer-continued": "^3.4.0",
     "react-dom": "^18.2.0",
+    "react18-json-view": "^0.2.9s",
     "react-markdown": "^10.1.0",
+    "highlight.js": "^11.9.0",
+    "rehype-highlight": "^7.0.0",
     "react-router-dom": "^7.0.0"
   },
   "devDependencies": {

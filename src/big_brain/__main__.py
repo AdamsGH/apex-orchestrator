@@ -12,10 +12,12 @@ import argparse
 import asyncio
 import json
 import logging
+import subprocess
 import sys
 import time
 from uuid import uuid4
 
+from big_brain.config import config
 from big_brain.graph.builder import build_graph
 from big_brain.graph.state import create_initial_state, TaskStatus
 
@@ -25,6 +27,44 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+def _check_git_branch() -> None:
+    """Check that we're not running on master/main branch.
+
+    APEX should never run on protected branches to prevent accidental commits.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=config.workspace_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+        if result.returncode == 0:
+            current_branch = result.stdout.strip()
+
+            if current_branch in ["master", "main"]:
+                logger.error("="*70)
+                logger.error("❌ ERROR: APEX is running on protected branch '%s'", current_branch)
+                logger.error("")
+                logger.error("APEX should NEVER run on master/main branches!")
+                logger.error("All work should be done on apex/* branches.")
+                logger.error("")
+                logger.error("Please switch to a feature branch:")
+                logger.error("  git checkout -b apex/your-feature-name")
+                logger.error("="*70)
+                raise RuntimeError(f"Cannot run APEX on protected branch: {current_branch}")
+
+            logger.debug(f"Git branch check passed: {current_branch}")
+    except subprocess.TimeoutExpired:
+        logger.warning("Git branch check timed out (ignoring)")
+    except FileNotFoundError:
+        logger.warning("Git command not found (ignoring branch check)")
+    except Exception as e:
+        logger.warning(f"Git branch check failed: {e} (ignoring)")
 
 
 async def main() -> int:
@@ -68,7 +108,10 @@ Examples:
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
         logger.debug("Verbose logging enabled")
-    
+
+    # Check git branch (protect master/main)
+    _check_git_branch()
+
     logger.info("Starting APEX Orchestrator")
     logger.info(f"Task: {args.task}")
     

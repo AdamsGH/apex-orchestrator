@@ -10,6 +10,9 @@ import {
   ApartmentOutlined,
   ApiOutlined,
   BranchesOutlined,
+  FileSearchOutlined,
+  ToolOutlined,
+  FolderOpenOutlined,
 } from "@ant-design/icons";
 
 import "@refinedev/antd/dist/reset.css";
@@ -21,6 +24,9 @@ import { DashboardPage } from "./pages/dashboard";
 import { GraphPage } from "./pages/graph";
 import { ApiDocsPage } from "./pages/api-docs";
 import { GitChangesPage } from "./pages/git-changes";
+import { LogsPage } from "./pages/logs";
+import { MCPPage } from "./pages/mcp";
+import { ProjectPage } from "./pages/project";
 import { TaskList } from "./resources/tasks/list";
 import { TaskCreate } from "./resources/tasks/create";
 import { TaskShow } from "./resources/tasks/show";
@@ -65,9 +71,24 @@ function AppContent() {
           meta: { icon: <BranchesOutlined />, label: "Git Changes" },
         },
         {
+          name: "logs",
+          list: "/logs",
+          meta: { icon: <FileSearchOutlined />, label: "Service Logs" },
+        },
+        {
+          name: "mcp",
+          list: "/mcp",
+          meta: { icon: <ToolOutlined />, label: "MCP Tools" },
+        },
+        {
           name: "api-docs",
           list: "/api-docs",
           meta: { icon: <ApiOutlined />, label: "API Docs" },
+        },
+        {
+          name: "project",
+          list: "/project",
+          meta: { icon: <FolderOpenOutlined />, label: "Project" },
         },
       ]}
       options={{ syncWithLocation: true, disableTelemetry: true }}
@@ -98,7 +119,10 @@ function AppContent() {
           <Route path="/graph" element={<GraphPage />} />
           <Route path="/graph/:runId" element={<GraphPage />} />
           <Route path="/git-changes" element={<GitChangesPage />} />
+          <Route path="/logs" element={<LogsPage />} />
+          <Route path="/mcp" element={<MCPPage />} />
           <Route path="/api-docs" element={<ApiDocsPage />} />
+          <Route path="/project" element={<ProjectPage />} />
         </Route>
       </Routes>
     </Refine>
@@ -111,9 +135,21 @@ export default function App() {
       <ConfigProvider
         theme={{
           algorithm: theme.darkAlgorithm,
+          token: {
+            colorBgElevated: '#1f1f1f',
+            colorBgContainer: '#141414',
+          },
         }}
       >
-        <AntdApp>
+        <AntdApp
+          notification={{
+            placement: 'topRight',
+            top: 64,
+          }}
+          message={{
+            top: 64,
+          }}
+        >
           <AppContent />
         </AntdApp>
       </ConfigProvider>
