@@ -11,10 +11,10 @@ logger = logging.getLogger(__name__)
 
 # Short name → full model ID mapping
 MODEL_MAPPING: dict[str, str] = {
-    "sonnet": config.models.orchestrator,
-    "haiku": config.models.worker_default,
-    "cheap": config.models.worker_cheap,
-    "large": config.models.worker_large_ctx,
+    "sonnet": config.models.orchestrator,        # claude-sonnet-4.5
+    "haiku": config.models.worker_cheap,         # claude-haiku-4.5 (FIXED: was worker_default)
+    "cheap": config.models.worker_cheap,         # claude-haiku-4.5
+    "large": config.models.worker_large_ctx,     # gemini-3-flash-preview
 }
 
 

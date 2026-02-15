@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, HTTPException, Request
@@ -44,13 +45,18 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
     async def event_generator() -> AsyncGenerator[str, None]:
         """Generate SSE events from task state changes."""
         logger.info(f"Starting event stream for task {run_id}")
-        
-        # Initialize last sent state
-        _last_sent[run_id] = {
-            "status": None,
-            "message_count": 0,
-            "result_count": 0,
-        }
+
+        # Initialize last sent state only if not exists (preserve across reconnections)
+        if run_id not in _last_sent:
+            _last_sent[run_id] = {
+                "status": None,
+                "message_count": 0,
+                "result_count": 0,
+            }
+            logger.debug(f"Initialized fresh _last_sent for {run_id}")
+        else:
+            logger.debug(f"Reusing existing _last_sent for {run_id} (reconnection)")
+
         
         try:
             while True:
@@ -85,7 +91,7 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
                         type="status_changed",
                         data={
                             "status": current_status.value,
-                            "timestamp": None,
+                            "timestamp": int(time.time() * 1000),  # milliseconds since epoch
                         }
                     )
                     yield f"data: {json.dumps(event.model_dump())}\n\n"
@@ -145,7 +151,8 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
                 await asyncio.sleep(0.5)
         
         except asyncio.CancelledError:
-            logger.info(f"Stream for task {run_id} cancelled")
+            logger.info(f"Stream for task {run_id} cancelled (client disconnected)")
+            # Don't delete _last_sent - preserve for reconnection
             raise
         except Exception as e:
             logger.error(f"Error in event stream for task {run_id}: {e}", exc_info=True)
@@ -155,10 +162,25 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
             )
             yield f"data: {json.dumps(event.model_dump())}\n\n"
         finally:
-            # Cleanup
-            if run_id in _last_sent:
-                del _last_sent[run_id]
-            logger.debug(f"Event stream for task {run_id} closed")
+            # Only cleanup _last_sent if task completed (not on disconnect)
+            # Check if task is in final state before cleanup
+            try:
+                config = {"configurable": {"thread_id": run_id}}
+                snapshot = await request.app.state.graph.aget_state(config)
+                if snapshot and snapshot.values:
+                    final_status = snapshot.values.get("status")
+                    if final_status in (TaskStatus.DONE, TaskStatus.FAILED, TaskStatus.CANCELLED):
+                        # Task completed - safe to cleanup tracking
+                        if run_id in _last_sent:
+                            del _last_sent[run_id]
+                        logger.debug(f"Event stream for task {run_id} closed (task completed)")
+                    else:
+                        logger.debug(f"Event stream for task {run_id} closed (client disconnected, task still {final_status})")
+                else:
+                    logger.debug(f"Event stream for task {run_id} closed (no state)")
+            except Exception as e:
+                logger.warning(f"Failed to check final status for {run_id}: {e}")
+                logger.debug(f"Event stream for task {run_id} closed")
     
     return StreamingResponse(
         event_generator(),

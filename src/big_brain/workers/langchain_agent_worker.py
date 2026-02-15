@@ -77,8 +77,98 @@ def _make_tools(workspace: str) -> list:
 
         Args:
             filepath: Path to file (relative to workspace root, e.g. 'src/main.py')
-            old_str: Text to find (must be exact match)
+            old_str: Text to find (must be exact match, including whitespace)
             new_str: Text to replace with
+
+        Returns:
+            Success message or error with context
+        """
+        try:
+            clean_path = filepath.lstrip("/")
+            path = (workspace_path / clean_path).resolve()
+
+            if not str(path).startswith(str(workspace_path)):
+                return f"ERROR: Path escapes workspace: {filepath}"
+
+            if not path.exists():
+                return f"ERROR: File not found: {clean_path}"
+
+            content = path.read_text()
+            if old_str not in content:
+                # Provide helpful context about what's in the file
+                lines = content.split('\n')
+                # Try to find similar lines for debugging
+                search_first_line = old_str.split('\n')[0] if '\n' in old_str else old_str[:50]
+                similar_lines = [
+                    f"  Line {i+1}: {line[:100]}"
+                    for i, line in enumerate(lines)
+                    if search_first_line[:20] in line
+                ][:3]
+
+                hint = ""
+                if similar_lines:
+                    hint = f"\nSimilar lines found:\n" + "\n".join(similar_lines)
+
+                return (
+                    f"ERROR: Text not found in {clean_path}. "
+                    f"Check whitespace (spaces/tabs/newlines) - they must match EXACTLY.{hint}"
+                )
+
+            new_content = content.replace(old_str, new_str, 1)
+            path.write_text(new_content)
+            logger.info("[file_editor_str_replace] SUCCESS: Modified %s", path)
+            return f"Successfully modified file: {clean_path}"
+        except Exception as e:
+            return f"ERROR modifying file {filepath}: {e}"
+
+    @tool
+    def file_editor_read(filepath: str, max_chars: int = 20000) -> str:
+        """Read file content (truncated to max_chars to save tokens).
+
+        Args:
+            filepath: Path to file (relative to workspace root, e.g. 'src/main.py')
+            max_chars: Maximum characters to return (default 20000, ~5000 tokens)
+
+        Returns:
+            File content (possibly truncated) or error message
+        """
+        try:
+            clean_path = filepath.lstrip("/")
+            path = (workspace_path / clean_path).resolve()
+
+            if not str(path).startswith(str(workspace_path)):
+                return f"ERROR: Path escapes workspace: {filepath}"
+
+            if not path.exists():
+                return f"ERROR: File not found: {clean_path}. The file does not exist yet — you may need to create it first."
+
+            content = path.read_text()
+
+            # Truncate large files to save context tokens
+            if len(content) > max_chars:
+                truncated = content[:max_chars]
+                lines_shown = truncated.count('\n')
+                total_lines = content.count('\n')
+                return (
+                    f"File: {clean_path} (showing first {max_chars} chars / {lines_shown} of {total_lines} lines)\n\n"
+                    f"{truncated}\n\n... (file truncated, {len(content) - max_chars} more characters)"
+                )
+
+            return f"File: {clean_path}\n\n{content}"
+        except Exception as e:
+            return f"ERROR reading file {filepath}: {e}"
+
+    @tool
+    def file_editor_insert_after(filepath: str, search: str, insert: str) -> str:
+        """Insert text after a search pattern (more flexible than str_replace).
+
+        Useful for adding imports, registering routers, etc. Finds the LAST
+        occurrence of search pattern and inserts text after it.
+
+        Args:
+            filepath: Path to file (relative to workspace root, e.g. 'src/main.py')
+            search: Pattern to search for (e.g., 'from src.api.routers import')
+            insert: Text to insert after the pattern (will add newline before if needed)
 
         Returns:
             Success message or error
@@ -94,43 +184,24 @@ def _make_tools(workspace: str) -> list:
                 return f"ERROR: File not found: {clean_path}"
 
             content = path.read_text()
-            if old_str not in content:
-                return (
-                    f"ERROR: Text not found in {clean_path}. "
-                    f"Make sure old_str matches exactly (including whitespace)."
-                )
 
-            new_content = content.replace(old_str, new_str, 1)
+            if search not in content:
+                return f"ERROR: Pattern '{search[:50]}...' not found in {clean_path}"
+
+            # Find last occurrence and insert after it
+            parts = content.rsplit(search, 1)
+            if len(parts) != 2:
+                return f"ERROR: Unexpected split result for pattern in {clean_path}"
+
+            # Smart newline handling: add newline before insert if search doesn't end with one
+            separator = "" if search.endswith('\n') else "\n"
+            new_content = parts[0] + search + separator + insert + parts[1]
+
             path.write_text(new_content)
-            logger.info("[file_editor_str_replace] SUCCESS: Modified %s", path)
-            return f"Successfully modified file: {clean_path}"
+            logger.info("[file_editor_insert_after] SUCCESS: Modified %s", path)
+            return f"Successfully inserted text in {clean_path} after pattern '{search[:30]}...'"
         except Exception as e:
-            return f"ERROR modifying file {filepath}: {e}"
-
-    @tool
-    def file_editor_read(filepath: str) -> str:
-        """Read file content.
-
-        Args:
-            filepath: Path to file (relative to workspace root, e.g. 'src/main.py')
-
-        Returns:
-            File content or error message
-        """
-        try:
-            clean_path = filepath.lstrip("/")
-            path = (workspace_path / clean_path).resolve()
-
-            if not str(path).startswith(str(workspace_path)):
-                return f"ERROR: Path escapes workspace: {filepath}"
-
-            if not path.exists():
-                return f"ERROR: File not found: {clean_path}. The file does not exist yet — you may need to create it first."
-
-            content = path.read_text()
-            return f"File: {clean_path}\n\n{content}"
-        except Exception as e:
-            return f"ERROR reading file {filepath}: {e}"
+            return f"ERROR inserting in file {filepath}: {e}"
 
     @tool
     def file_editor_delete(filepath: str) -> str:
@@ -158,27 +229,37 @@ def _make_tools(workspace: str) -> list:
         except Exception as e:
             return f"ERROR deleting file {filepath}: {e}"
 
-    return [file_editor_create, file_editor_str_replace, file_editor_read, file_editor_delete]
+    return [
+        file_editor_create,
+        file_editor_str_replace,
+        file_editor_insert_after,
+        file_editor_read,
+        file_editor_delete,
+    ]
 
 
 # ============================================================================
 # Main Worker Function
 # ============================================================================
 
-# System prompt enforces tool usage
+# System prompt enforces tool usage and efficiency
 _SYSTEM_PROMPT = (
     "You are a code editing agent. You MUST use the provided file editor tools "
     "to make ALL file changes. Never just describe changes — actually call the tools.\n\n"
     "Available tools:\n"
     "- file_editor_create(filepath, content) — create a new file\n"
-    "- file_editor_str_replace(filepath, old_str, new_str) — modify existing file\n"
-    "- file_editor_read(filepath) — read a file for context\n"
+    "- file_editor_str_replace(filepath, old_str, new_str) — replace text (exact match required)\n"
+    "- file_editor_insert_after(filepath, search, insert) — insert text after pattern (more flexible)\n"
+    "- file_editor_read(filepath, max_chars=20000) — read file (truncated for large files)\n"
     "- file_editor_delete(filepath) — delete a file\n\n"
     "IMPORTANT RULES:\n"
     "1. You MUST call at least one file editor tool. Text-only responses are FAILURES.\n"
     "2. Use RELATIVE paths (e.g., 'src/main.py'), never absolute paths.\n"
-    "3. After making changes, respond with a brief summary of what you did.\n"
-    "4. If a tool call fails, try again with corrected parameters."
+    "3. BE EFFICIENT: Call multiple tools in ONE turn when possible (e.g., create file + modify imports in same response).\n"
+    "4. Prefer insert_after over str_replace when adding imports/registrations — it's more reliable.\n"
+    "5. Only read files if you NEED their content. Don't re-read after failed edits — check error message.\n"
+    "6. After making changes, respond with a brief summary of what you did.\n"
+    "7. If a tool call fails, check the error message before retrying."
 )
 
 
@@ -255,7 +336,7 @@ async def run_worker(
             result = await asyncio.wait_for(
                 agent.ainvoke(
                     {"messages": [HumanMessage(content=task_prompt)]},
-                    config={"callbacks": [usage_tracker], "recursion_limit": 25},
+                    config={"callbacks": [usage_tracker], "recursion_limit": 15},
                 ),
                 timeout=agent_timeout,
             )

@@ -7,6 +7,7 @@ import {
   DollarOutlined,
 } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
+import { useMemo } from "react";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { DatabaseStats } from "../../components/DatabaseStats";
@@ -44,7 +45,15 @@ export const DashboardPage: React.FC = () => {
       }
     | undefined;
 
-  const runs = runsData?.data ?? [];
+  const runs = useMemo(() => {
+    const data = runsData?.data ?? [];
+    // Ensure newest tasks appear first, even during auto-refresh
+    return [...data].sort((a, b) => {
+      const dateA = new Date(a.created_at || 0).getTime();
+      const dateB = new Date(b.created_at || 0).getTime();
+      return dateB - dateA; // Descending order (newest first)
+    });
+  }, [runsData?.data]);
 
   return (
     <div>

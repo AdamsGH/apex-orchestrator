@@ -83,6 +83,7 @@ class RunSummaryResponse(BaseModel):
     successful_subtasks: int = Field(default=0)
     total_cost: float = Field(default=0.0)
     avg_duration: float = Field(default=0.0)
+    created_at: str = Field(default="", description="ISO timestamp when task was created")
 
 
 class StatsResponse(BaseModel):

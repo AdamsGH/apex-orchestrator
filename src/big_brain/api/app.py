@@ -118,7 +118,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="APEX Orchestrator API",
     description="Autonomous Parallel EXecution system",
-    version="0.1.0",
+    version="0.2.0",  # Bumped to force OpenAPI schema refresh
     lifespan=lifespan,
 )
 
@@ -168,4 +168,4 @@ async def health():
 @app.get("/")
 async def root():
     """Root endpoint."""
-    return JSONResponse({"message": "APEX Orchestrator API", "version": "0.1.0"})
+    return JSONResponse({"message": "APEX Orchestrator API", "version": "0.2.0"})

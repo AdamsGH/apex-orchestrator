@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from collections import deque
+from typing import Deque
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from big_brain.config import config
 from big_brain.context.rag import QdrantRAG
@@ -12,6 +15,54 @@ from big_brain.context.rag import QdrantRAG
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/rag", tags=["rag"])
+
+# In-memory search metrics storage (limited to last 100 queries)
+_search_history: Deque[dict] = deque(maxlen=100)
+
+
+class SearchRequest(BaseModel):
+    """Search request model."""
+    query: str
+    limit: int = 5
+
+
+def log_search_metrics(query: str, code_count: int, docs_count: int, avg_score: float) -> None:
+    """Log search metrics to global history (called from ContextEngine)."""
+    _search_history.append({
+        "query": query,
+        "code_count": code_count,
+        "docs_count": docs_count,
+        "total_count": code_count + docs_count,
+        "avg_score": avg_score,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _get_search_metrics() -> dict:
+    """Calculate search metrics from search history."""
+    if not _search_history:
+        return {
+            "avg_relevance_score": 0.0,
+            "zero_results_rate": 0.0,
+            "recent_queries": [],
+        }
+
+    # Calculate average relevance score
+    total_score = sum(q["avg_score"] for q in _search_history)
+    avg_relevance = total_score / len(_search_history) if _search_history else 0.0
+
+    # Calculate zero results rate
+    zero_results_count = sum(1 for q in _search_history if q["total_count"] == 0)
+    zero_results_rate = zero_results_count / len(_search_history) if _search_history else 0.0
+
+    # Get last 5 queries
+    recent = list(_search_history)[-5:]
+
+    return {
+        "avg_relevance_score": avg_relevance,
+        "zero_results_rate": zero_results_rate,
+        "recent_queries": recent,
+    }
 
 
 @router.get("/stats")
@@ -90,6 +141,7 @@ async def get_rag_stats():
                 "dimension": 384,
                 "index_size_mb": round(total_points * 0.0004, 2),  # Approx: 0.4KB per vector
             },
+            "search_metrics": _get_search_metrics(),
         }
     except Exception as e:
         logger.error(f"Failed to get RAG stats: {e}")
@@ -117,3 +169,66 @@ async def trigger_reindexing():
     except Exception as e:
         logger.error(f"Failed to start reindexing: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to start reindexing: {str(e)}")
+
+
+@router.post("/search")
+async def search_rag(request: SearchRequest):
+    """Search RAG collections and log metrics."""
+    try:
+        from big_brain.context.indexer import CodebaseIndexer
+
+        rag = QdrantRAG(config.qdrant_url)
+        indexer = CodebaseIndexer(
+            workspace_root=config.workspace_root,
+            rag=rag,
+            embedding_model=config.embedding_model,
+        )
+
+        # Search in code collection
+        code_results = await rag.search_text(
+            query=request.query,
+            collection="code",
+            embed_fn=indexer._embed,
+            limit=request.limit,
+        )
+
+        # Search in docs collection
+        docs_results = await rag.search_text(
+            query=request.query,
+            collection="docs",
+            embed_fn=indexer._embed,
+            limit=request.limit,
+        )
+
+        # Calculate metrics
+        code_count = len(code_results)
+        docs_count = len(docs_results)
+        total_count = code_count + docs_count
+
+        all_results = code_results + docs_results
+        avg_score = (
+            sum(r.get("score", 0.0) for r in all_results) / len(all_results)
+            if all_results
+            else 0.0
+        )
+
+        # Log to search history
+        _search_history.append({
+            "query": request.query,
+            "code_count": code_count,
+            "docs_count": docs_count,
+            "total_count": total_count,
+            "avg_score": avg_score,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+
+        return {
+            "query": request.query,
+            "code_results": code_results,
+            "docs_results": docs_results,
+            "total_count": total_count,
+            "avg_score": avg_score,
+        }
+    except Exception as e:
+        logger.error(f"Search failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")

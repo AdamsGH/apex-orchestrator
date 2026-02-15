@@ -1,6 +1,5 @@
 import { useShow } from "@refinedev/core";
-import { Show } from "@refinedev/antd";
-import { Descriptions, Table, Typography, Tag } from "antd";
+import { Descriptions, Table, Typography, Tag, Card } from "antd";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
@@ -52,7 +51,7 @@ export const RunShow: React.FC = () => {
   const totalDuration = results.reduce((sum, r) => sum + (r.duration ?? 0), 0);
 
   return (
-    <Show>
+    <Card variant="borderless" title="Run Details">
       <Descriptions bordered column={2} size="small">
         <Descriptions.Item label="Task" span={2}>
           {run?.task_description}
@@ -151,6 +150,6 @@ export const RunShow: React.FC = () => {
           </Table>
         </div>
       )}
-    </Show>
+    </Card>
   );
 };

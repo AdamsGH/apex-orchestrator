@@ -1,123 +1,38 @@
-import { Card, Collapse, Typography, Tag, Space, Descriptions } from "antd";
+import React, { useEffect, useState } from "react";
+import { Card, Collapse, Typography, Tag, Space, Descriptions, Spin, Empty, Button } from "antd";
 import {
   ApiOutlined,
   SendOutlined,
   FileTextOutlined,
   DeleteOutlined,
+  EditOutlined,
+  LinkOutlined,
+  ReloadOutlined,
 } from "@ant-design/icons";
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
-interface Endpoint {
-  method: "GET" | "POST" | "DELETE";
-  path: string;
-  description: string;
-  params?: { name: string; type: string; required: boolean; description: string }[];
-  body?: { name: string; type: string; required: boolean; description: string }[];
-  response: string;
-  example?: string;
+interface OpenAPISpec {
+  openapi: string;
+  info: { title: string; version: string; description?: string };
+  paths: Record<string, Record<string, any>>;
 }
 
-const endpoints: Endpoint[] = [
-  {
-    method: "GET",
-    path: "/health",
-    description: "Health check endpoint",
-    response: '{ "status": "ok" }',
-  },
-  {
-    method: "POST",
-    path: "/tasks",
-    description: "Create a new task",
-    body: [
-      { name: "description", type: "string", required: true, description: "Task description in natural language" },
-      { name: "dry_run", type: "boolean", required: false, description: "If true, only analyze and decompose (default: false)" },
-    ],
-    response: '{ "run_id": "uuid", "status": "analyzing" }',
-    example: '{\n  "description": "Add CRUD endpoints for Playlist",\n  "dry_run": false\n}',
-  },
-  {
-    method: "GET",
-    path: "/tasks/{id}",
-    description: "Get task details by run_id",
-    params: [
-      { name: "id", type: "string", required: true, description: "Run ID (UUID)" },
-    ],
-    response: '{ "run_id": "uuid", "task_description": "...", "status": "done", "subtasks": [...], ... }',
-  },
-  {
-    method: "DELETE",
-    path: "/tasks/{id}",
-    description: "Cancel a running task (not yet implemented)",
-    params: [
-      { name: "id", type: "string", required: true, description: "Run ID (UUID)" },
-    ],
-    response: '{ "message": "Cancellation requested" }',
-  },
-  {
-    method: "GET",
-    path: "/runs",
-    description: "List all runs",
-    response: '[{ "run_id": "uuid", "task_description": "...", "status": "done", ... }]',
-  },
-  {
-    method: "GET",
-    path: "/runs/{id}",
-    description: "Get run details (alias for /tasks/{id})",
-    params: [
-      { name: "id", type: "string", required: true, description: "Run ID (UUID)" },
-    ],
-    response: '{ "run_id": "uuid", "task_description": "...", "status": "done", ... }',
-  },
-  {
-    method: "GET",
-    path: "/stream/{run_id}",
-    description: "Server-Sent Events (SSE) stream for real-time updates",
-    params: [
-      { name: "run_id", type: "string", required: true, description: "Run ID (UUID)" },
-    ],
-    response: 'SSE stream: { "type": "message", "data": { "message": "..." } }',
-  },
-  {
-    method: "GET",
-    path: "/skills",
-    description: "List available skill files",
-    response: '[{ "name": "skill_name.md", "path": "/path/to/skill.md" }]',
-  },
-  {
-    method: "GET",
-    path: "/stats",
-    description: "Get aggregated statistics",
-    response: '{ "total_runs": 10, "successful": 8, "failed": 2, "total_cost": 0.123, "avg_duration": 45.2 }',
-  },
-  {
-    method: "GET",
-    path: "/graph",
-    description: "Get the default graph structure (analyze → decompose → execute → validate → commit)",
-    response: '{ "nodes": [...], "edges": [...] }',
-  },
-  {
-    method: "GET",
-    path: "/graph/{run_id}",
-    description: "Get graph structure for a specific run with current node highlighted",
-    params: [
-      { name: "run_id", type: "string", required: true, description: "Run ID (UUID)" },
-    ],
-    response: '{ "nodes": [...], "edges": [...], "current_node": "validating" }',
-  },
-];
+interface GroupedEndpoint {
+  path: string;
+  method: string;
+  operation: any;
+}
 
 const getMethodColor = (method: string) => {
-  switch (method) {
-    case "GET":
-      return "blue";
-    case "POST":
-      return "green";
-    case "DELETE":
-      return "red";
-    default:
-      return "default";
-  }
+  const colors: Record<string, string> = {
+    GET: "blue",
+    POST: "green",
+    PUT: "orange",
+    PATCH: "cyan",
+    DELETE: "red",
+  };
+  return colors[method] || "default";
 };
 
 const getMethodIcon = (method: string) => {
@@ -128,151 +43,242 @@ const getMethodIcon = (method: string) => {
       return <SendOutlined />;
     case "DELETE":
       return <DeleteOutlined />;
+    case "PUT":
+    case "PATCH":
+      return <EditOutlined />;
     default:
       return <ApiOutlined />;
   }
 };
 
+const getBaseUrl = () => {
+  const host = window.location.hostname;
+  return `${window.location.protocol}//${host}:7352`;
+};
+
 export const ApiDocsPage: React.FC = () => {
+  const [spec, setSpec] = useState<OpenAPISpec | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchSpec = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await fetch("/api/openapi.json");
+      if (!response.ok) throw new Error(`Failed to fetch: ${response.status}`);
+      const data = await response.json();
+      setSpec(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unknown error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchSpec();
+  }, []);
+
+  if (loading) {
+    return (
+      <div style={{ textAlign: "center", padding: 64 }}>
+        <Spin size="large" />
+        <div style={{ marginTop: 16 }}>
+          <Text type="secondary">Loading API specification...</Text>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !spec) {
+    return (
+      <Empty
+        description={error ? `Error: ${error}` : "No API specification found"}
+      >
+        <Button onClick={fetchSpec} icon={<ReloadOutlined />}>
+          Retry
+        </Button>
+      </Empty>
+    );
+  }
+
+  // Group endpoints by tag
+  const grouped: Record<string, GroupedEndpoint[]> = {};
+  Object.entries(spec.paths).forEach(([path, methods]) => {
+    Object.entries(methods).forEach(([method, operation]: [string, any]) => {
+      if (["parameters", "servers"].includes(method)) return;
+      const tag = operation.tags?.[0] || "other";
+      if (!grouped[tag]) grouped[tag] = [];
+      grouped[tag].push({ path, method: method.toUpperCase(), operation });
+    });
+  });
+
+  const baseUrl = getBaseUrl();
+  const totalEndpoints = Object.values(grouped).reduce((sum, g) => sum + g.length, 0);
+
   return (
     <div>
-      <Title level={4}>
-        <ApiOutlined /> API Documentation
-      </Title>
-
-      <Paragraph type="secondary">
-        APEX Orchestrator provides a RESTful API for task management and monitoring.
-        Base URL: <Text code>http://localhost:7352/api</Text>
-      </Paragraph>
+      <Card
+        style={{ marginBottom: 16 }}
+        title={
+          <Space>
+            <ApiOutlined />
+            <span>{spec.info.title}</span>
+            <Tag>{spec.info.version}</Tag>
+            <Tag color="blue">{totalEndpoints} endpoints</Tag>
+          </Space>
+        }
+        extra={
+          <Space>
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={fetchSpec}
+              size="small"
+            >
+              Refresh
+            </Button>
+            <Button
+              type="primary"
+              icon={<LinkOutlined />}
+              href={`${baseUrl}/docs`}
+              target="_blank"
+              size="small"
+            >
+              Swagger UI
+            </Button>
+            <Button
+              icon={<LinkOutlined />}
+              href={`${baseUrl}/redoc`}
+              target="_blank"
+              size="small"
+            >
+              ReDoc
+            </Button>
+          </Space>
+        }
+      >
+        <Paragraph type="secondary" style={{ margin: 0 }}>
+          {spec.info.description || "REST API"} &middot; Base URL:{" "}
+          <Text code>{baseUrl}/api</Text>
+        </Paragraph>
+      </Card>
 
       <Collapse
-        defaultActiveKey={["0"]}
-        accordion={false}
-        style={{ marginTop: 16 }}
-        items={endpoints.map((endpoint, index) => ({
-          key: String(index),
+        defaultActiveKey={Object.keys(grouped).slice(0, 1)}
+        items={Object.entries(grouped).map(([tag, endpoints]) => ({
+          key: tag,
           label: (
             <Space>
-              <Tag color={getMethodColor(endpoint.method)} icon={getMethodIcon(endpoint.method)}>
-                {endpoint.method}
-              </Tag>
-              <Text code>{endpoint.path}</Text>
-              <Text type="secondary">{endpoint.description}</Text>
+              <Text strong style={{ textTransform: "capitalize" }}>{tag}</Text>
+              <Tag>{endpoints.length}</Tag>
             </Space>
           ),
           children: (
-            <Space direction="vertical" style={{ width: "100%" }} size="middle">
-              <div>
-                <Text strong>Description:</Text>
-                <Paragraph style={{ marginTop: 8 }}>{endpoint.description}</Paragraph>
-              </div>
-
-              {endpoint.params && endpoint.params.length > 0 && (
-                <div>
-                  <Text strong>URL Parameters:</Text>
-                  <Descriptions
-                    bordered
-                    size="small"
-                    column={1}
-                    style={{ marginTop: 8 }}
-                  >
-                    {endpoint.params.map((param) => (
-                      <Descriptions.Item
-                        key={param.name}
-                        label={
-                          <Space>
-                            <Text code>{param.name}</Text>
-                            <Text type="secondary">({param.type})</Text>
-                            {param.required && <Tag color="red">Required</Tag>}
-                          </Space>
-                        }
-                      >
-                        {param.description}
-                      </Descriptions.Item>
-                    ))}
-                  </Descriptions>
-                </div>
-              )}
-
-              {endpoint.body && endpoint.body.length > 0 && (
-                <div>
-                  <Text strong>Request Body:</Text>
-                  <Descriptions
-                    bordered
-                    size="small"
-                    column={1}
-                    style={{ marginTop: 8 }}
-                  >
-                    {endpoint.body.map((field) => (
-                      <Descriptions.Item
-                        key={field.name}
-                        label={
-                          <Space>
-                            <Text code>{field.name}</Text>
-                            <Text type="secondary">({field.type})</Text>
-                            {field.required && <Tag color="red">Required</Tag>}
-                          </Space>
-                        }
-                      >
-                        {field.description}
-                      </Descriptions.Item>
-                    ))}
-                  </Descriptions>
-                </div>
-              )}
-
-              {endpoint.example && (
-                <div>
-                  <Text strong>Example Request:</Text>
-                  <Card size="small" style={{ marginTop: 8 }}>
-                    <pre
-                      style={{
-                        margin: 0,
-                        fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-                        fontSize: 12,
-                      }}
+            <Collapse
+              accordion={false}
+              items={endpoints.map((ep) => ({
+                key: `${ep.method}-${ep.path}`,
+                label: (
+                  <Space>
+                    <Tag
+                      color={getMethodColor(ep.method)}
+                      icon={getMethodIcon(ep.method)}
+                      style={{ minWidth: 70, textAlign: "center" }}
                     >
-                      {endpoint.example}
-                    </pre>
-                  </Card>
-                </div>
-              )}
+                      {ep.method}
+                    </Tag>
+                    <Text code style={{ fontSize: 13 }}>{ep.path}</Text>
+                    {ep.operation.summary && (
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {ep.operation.summary}
+                      </Text>
+                    )}
+                  </Space>
+                ),
+                children: (
+                  <Space direction="vertical" style={{ width: "100%" }} size="middle">
+                    {(ep.operation.description || ep.operation.summary) && (
+                      <Paragraph style={{ margin: 0 }}>
+                        {ep.operation.description || ep.operation.summary}
+                      </Paragraph>
+                    )}
 
-              <div>
-                <Text strong>Response:</Text>
-                <Card size="small" style={{ marginTop: 8 }}>
-                  <pre
-                    style={{
-                      margin: 0,
-                      fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-                      fontSize: 12,
-                    }}
-                  >
-                    {endpoint.response}
-                  </pre>
-                </Card>
-              </div>
-            </Space>
+                    {ep.operation.parameters?.length > 0 && (
+                      <div>
+                        <Text strong>Parameters:</Text>
+                        <Descriptions bordered size="small" column={1} style={{ marginTop: 8 }}>
+                          {ep.operation.parameters.map((param: any) => (
+                            <Descriptions.Item
+                              key={param.name}
+                              label={
+                                <Space>
+                                  <Text code>{param.name}</Text>
+                                  <Text type="secondary">
+                                    ({param.schema?.type || "string"})
+                                  </Text>
+                                  {param.required && <Tag color="red">required</Tag>}
+                                </Space>
+                              }
+                            >
+                              {param.description || "—"}
+                            </Descriptions.Item>
+                          ))}
+                        </Descriptions>
+                      </div>
+                    )}
+
+                    {ep.operation.requestBody?.content?.["application/json"]?.schema?.properties && (
+                      <div>
+                        <Text strong>Request Body:</Text>
+                        <Descriptions bordered size="small" column={1} style={{ marginTop: 8 }}>
+                          {Object.entries(
+                            ep.operation.requestBody.content["application/json"].schema.properties
+                          ).map(([key, prop]: [string, any]) => (
+                            <Descriptions.Item
+                              key={key}
+                              label={
+                                <Space>
+                                  <Text code>{key}</Text>
+                                  <Text type="secondary">({prop.type || "object"})</Text>
+                                  {ep.operation.requestBody.content["application/json"].schema.required?.includes(key) && (
+                                    <Tag color="red">required</Tag>
+                                  )}
+                                </Space>
+                              }
+                            >
+                              {prop.description || "—"}
+                            </Descriptions.Item>
+                          ))}
+                        </Descriptions>
+                      </div>
+                    )}
+
+                    {ep.operation.responses && (
+                      <div>
+                        <Text strong>Responses:</Text>
+                        <div style={{ marginTop: 8 }}>
+                          {Object.entries(ep.operation.responses)
+                            .slice(0, 3)
+                            .map(([code, resp]: [string, any]) => (
+                              <Tag
+                                key={code}
+                                color={code.startsWith("2") ? "success" : code.startsWith("4") ? "warning" : "default"}
+                                style={{ marginBottom: 4 }}
+                              >
+                                {code}: {resp.description || ""}
+                              </Tag>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </Space>
+                ),
+              }))}
+            />
           ),
         }))}
       />
-
-      <Card
-        title="Task Status Values"
-        size="small"
-        style={{ marginTop: 16 }}
-      >
-        <Space wrap>
-          <Tag>analyzing</Tag>
-          <Tag>decomposing</Tag>
-          <Tag>reviewing</Tag>
-          <Tag>executing</Tag>
-          <Tag>validating</Tag>
-          <Tag>committing</Tag>
-          <Tag color="success">done</Tag>
-          <Tag color="error">failed</Tag>
-        </Space>
-      </Card>
     </div>
   );
 };

@@ -1,5 +1,5 @@
 import { useCustom } from "@refinedev/core";
-import { Card, Col, Row, Statistic, Button, message, Modal, Radio, InputNumber, Space, Table, Tag } from "antd";
+import { Card, Col, Row, Statistic, Button, Modal, Radio, InputNumber, Space, Table, Tag, Input, App } from "antd";
 import {
   DatabaseOutlined,
   FileOutlined,
@@ -11,11 +11,13 @@ import {
 import { useState } from "react";
 
 export const DatabaseStats: React.FC = () => {
+  const { message } = App.useApp();
   const [cleanupModalVisible, setCleanupModalVisible] = useState(false);
   const [detailsModalVisible, setDetailsModalVisible] = useState(false);
   const [cleanupStrategy, setCleanupStrategy] = useState<"keep_final_only" | "keep_last_n" | "delete_all">("keep_final_only");
   const [keepCount, setKeepCount] = useState(3);
   const [cleaning, setCleaning] = useState(false);
+  const [confirmText, setConfirmText] = useState("");
 
   const { data: dbStatsData, isLoading: dbStatsLoading, refetch } = useCustom({
     url: "/api/database/stats",
@@ -57,6 +59,12 @@ export const DatabaseStats: React.FC = () => {
     | undefined;
 
   const handleCleanup = async () => {
+    // Validate delete_all confirmation
+    if (cleanupStrategy === "delete_all" && confirmText !== "DELETE") {
+      message.error("You must type DELETE to confirm full database reset");
+      return;
+    }
+
     setCleaning(true);
     try {
       const response = await fetch("/api/database/cleanup", {
@@ -74,6 +82,7 @@ export const DatabaseStats: React.FC = () => {
         `Cleanup successful! Deleted ${result.checkpoints_deleted} checkpoints, freed ${result.size_freed_mb} MB`
       );
       setCleanupModalVisible(false);
+      setConfirmText(""); // Reset confirmation text
       refetch(); // Refresh stats
     } catch (error) {
       message.error("Cleanup failed: " + (error as Error).message);
@@ -225,7 +234,10 @@ export const DatabaseStats: React.FC = () => {
       <Modal
         title="Database Cleanup"
         open={cleanupModalVisible}
-        onCancel={() => setCleanupModalVisible(false)}
+        onCancel={() => {
+          setCleanupModalVisible(false);
+          setConfirmText("");
+        }}
         onOk={handleCleanup}
         confirmLoading={cleaning}
         okText="Run Cleanup"
@@ -253,14 +265,31 @@ export const DatabaseStats: React.FC = () => {
                   />
                 )}
               </Radio>
-              <Radio value="delete_all" disabled>
-                Delete all (disabled for safety)
+              <Radio value="delete_all">
+                Delete all checkpoints and tasks
               </Radio>
             </Space>
           </Radio.Group>
 
-          <p style={{ marginTop: 16, color: "#faad14" }}>
-            ⚠️ Warning: This operation cannot be undone. Tasks in REVIEWING state will lose their history.
+          {cleanupStrategy === "delete_all" && (
+            <div style={{ marginTop: 16 }}>
+              <p style={{ marginBottom: 8, fontWeight: "bold" }}>
+                Type DELETE to confirm:
+              </p>
+              <Input
+                value={confirmText}
+                onChange={(e) => setConfirmText(e.target.value)}
+                placeholder="DELETE"
+                style={{ width: "100%" }}
+              />
+            </div>
+          )}
+
+          <p style={{ marginTop: 16, color: cleanupStrategy === "delete_all" ? "#ff4d4f" : "#faad14" }}>
+            {cleanupStrategy === "delete_all"
+              ? "⚠️ WARNING: This will permanently delete ALL tasks, checkpoints, and history. This cannot be undone."
+              : "⚠️ Warning: This operation cannot be undone. Tasks in REVIEWING state will lose their history."
+            }
           </p>
 
           <p style={{ marginTop: 8 }}>

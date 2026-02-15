@@ -1,11 +1,12 @@
 import React, { useMemo } from "react";
-import { Card, Tag, Space, Typography, Divider, Empty } from "antd";
+import { Card, Tag, Space, Typography, Divider, Empty, Tooltip } from "antd";
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
   FileTextOutlined,
   ThunderboltOutlined,
+  DollarOutlined,
 } from "@ant-design/icons";
 
 const { Title, Text } = Typography;
@@ -79,6 +80,19 @@ export const WaveStructureView: React.FC<WaveStructureViewProps> = ({ data }) =>
     return "#434343";
   };
 
+  const getModelDisplayName = (subtask: SubtaskInfo): string => {
+    // Use actual executed model if available, otherwise use planned alias
+    const model = subtask.result?.model || subtask.model;
+
+    // Strip "openrouter/" or "openrouter/anthropic/" prefix if present
+    if (model.includes("/")) {
+      const parts = model.split("/");
+      return parts[parts.length - 1]; // Return last part (e.g., "claude-sonnet-4.5")
+    }
+
+    return model;
+  };
+
   if (waveData.length === 0) {
     return (
       <div style={{ padding: 24 }}>
@@ -141,12 +155,16 @@ export const WaveStructureView: React.FC<WaveStructureViewProps> = ({ data }) =>
                   }}
                 >
                   {/* Header */}
-                  <Space style={{ width: "100%", justifyContent: "space-between" }}>
+                  <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 4 }}>
                     <Space>
                       {getStatusIcon(subtask.status, subtask.result)}
-                      <Text strong>Subtask #{subtask.id}</Text>
+                      <Text strong style={{ fontSize: 14 }}>Subtask #{subtask.id}</Text>
                     </Space>
-                    <Tag>{subtask.model}</Tag>
+                    <Tooltip title={subtask.result?.model || subtask.model}>
+                      <Tag color={subtask.result?.model ? "blue" : "default"} style={{ fontSize: 11 }}>
+                        {getModelDisplayName(subtask)}
+                      </Tag>
+                    </Tooltip>
                   </Space>
 
                   <Divider style={{ margin: "8px 0" }} />
@@ -192,21 +210,51 @@ export const WaveStructureView: React.FC<WaveStructureViewProps> = ({ data }) =>
                     </div>
                   )}
 
-                  {/* Status */}
+                  {/* Status and Metrics */}
                   <div style={{ marginTop: 8 }}>
-                    <Tag
-                      color={
-                        subtask.result?.success || subtask.status === "completed"
-                          ? "success"
-                          : subtask.result && !subtask.result.success
-                          ? "error"
-                          : subtask.status === "running"
-                          ? "processing"
-                          : "default"
-                      }
-                    >
-                      {subtask.status}
-                    </Tag>
+                    <Space size={8} wrap>
+                      <Tag
+                        color={
+                          subtask.result?.success || subtask.status === "completed"
+                            ? "success"
+                            : subtask.result && !subtask.result.success
+                            ? "error"
+                            : subtask.status === "running"
+                            ? "processing"
+                            : "default"
+                        }
+                        style={{ fontSize: 11 }}
+                      >
+                        {subtask.status}
+                      </Tag>
+
+                      {/* Metrics if available */}
+                      {subtask.result && (
+                        <>
+                          {subtask.result.cost !== undefined && (
+                            <Tooltip title="Execution cost">
+                              <Tag icon={<DollarOutlined />} style={{ fontSize: 11 }}>
+                                ${subtask.result.cost.toFixed(4)}
+                              </Tag>
+                            </Tooltip>
+                          )}
+                          {subtask.result.duration !== undefined && (
+                            <Tooltip title="Execution duration">
+                              <Tag icon={<ClockCircleOutlined />} style={{ fontSize: 11 }}>
+                                {subtask.result.duration.toFixed(1)}s
+                              </Tag>
+                            </Tooltip>
+                          )}
+                          {subtask.result.tokens_used !== undefined && (
+                            <Tooltip title="Tokens used">
+                              <Tag icon={<ThunderboltOutlined />} style={{ fontSize: 11 }}>
+                                {subtask.result.tokens_used.toLocaleString()}
+                              </Tag>
+                            </Tooltip>
+                          )}
+                        </>
+                      )}
+                    </Space>
                   </div>
                 </Card>
               ))}

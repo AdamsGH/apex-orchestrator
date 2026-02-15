@@ -1,6 +1,7 @@
 """APEX API: database management and statistics."""
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -8,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/database", tags=["database"])
 
 
@@ -222,10 +224,15 @@ async def cleanup_database(request: Request, cleanup_req: CleanupRequest = Clean
 
     # Get size before
     size_before = db_path.stat().st_size
+    logger.info(f"Database cleanup started. Size before: {size_before / (1024 * 1024):.2f} MB, strategy: {cleanup_req.strategy}")
 
     # Perform cleanup
     import aiosqlite
     async with aiosqlite.connect(str(db_path)) as db:
+        # Enable WAL mode and set page_size for better VACUUM performance
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA page_size=4096")
+
         if cleanup_req.strategy == "delete_all":
             # Delete everything (for testing only)
             cursor = await db.execute("SELECT COUNT(*) FROM checkpoints")
@@ -331,12 +338,28 @@ async def cleanup_database(request: Request, cleanup_req: CleanupRequest = Clean
         else:
             raise HTTPException(status_code=400, detail=f"Unknown cleanup strategy: {cleanup_req.strategy}")
 
-        # Vacuum to reclaim space
+        # Ensure all changes are committed before VACUUM
+        await db.commit()
+        logger.info(f"Deleted {checkpoints_deleted} checkpoints, {writes_deleted} writes")
+
+        # Optimize and reclaim space
+        # First run ANALYZE to update query planner statistics
+        await db.execute("ANALYZE")
+        logger.info("Database ANALYZE completed")
+
+        # Then VACUUM to rebuild database and reclaim space
+        # VACUUM requires that there are no active transactions
         await db.execute("VACUUM")
+        logger.info("Database VACUUM completed")
+
+        # Checkpoint WAL to merge WAL file back into main database
+        await db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        logger.info("WAL checkpoint completed")
 
     # Get size after
     size_after = db_path.stat().st_size
     size_freed_mb = (size_before - size_after) / (1024 * 1024)
+    logger.info(f"Cleanup completed. Size after: {size_after / (1024 * 1024):.2f} MB, freed: {size_freed_mb:.2f} MB")
 
     return CleanupResponse(
         checkpoints_deleted=checkpoints_deleted,

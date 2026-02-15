@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
@@ -34,8 +35,13 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 
 @router.get("", response_model=list[RunSummaryResponse])
-async def list_tasks(request: Request):
-    """Get list of all tasks with summary information from checkpointer."""
+async def list_tasks(request: Request, status: Optional[str] = None):
+    """Get list of all tasks with summary information from checkpointer.
+
+    Args:
+        request: FastAPI request
+        status: Optional status filter - 'in_progress', 'completed', 'failed', or 'all'
+    """
     run_ids = request.app.state.runs.keys()
     summaries = []
 
@@ -62,6 +68,23 @@ async def list_tasks(request: Request):
             durations = [r.get("duration", 0) for r in results.values()]
             avg_duration = sum(durations) / len(durations) if durations else 0.0
 
+            # Extract created_at from checkpoint metadata or use current time as fallback
+            created_at = ""
+            try:
+                # Checkpoint ID format: "1asdf-..." contains timestamp info
+                # Use snapshot metadata or current timestamp
+                if hasattr(snapshot, 'metadata') and snapshot.metadata:
+                    # LangGraph checkpoints have metadata with timestamp
+                    created_at = snapshot.metadata.get('created_at', '')
+
+                if not created_at:
+                    # Fallback: use current timestamp (not ideal but prevents errors)
+                    from datetime import datetime
+                    created_at = datetime.utcnow().isoformat() + 'Z'
+            except Exception:
+                from datetime import datetime
+                created_at = datetime.utcnow().isoformat() + 'Z'
+
             summaries.append(RunSummaryResponse(
                 run_id=run_id,
                 task_description=state["task_description"],
@@ -71,10 +94,33 @@ async def list_tasks(request: Request):
                 successful_subtasks=sum(1 for r in results.values() if r.get("success")),
                 total_cost=total_cost,
                 avg_duration=avg_duration,
+                created_at=created_at,
             ))
         except Exception as e:
             # Skip tasks that can't be loaded
             continue
+
+    # Filter by status group if requested
+    if status and status != "all":
+        status_groups = {
+            "in_progress": [
+                TaskStatus.ANALYZING,
+                TaskStatus.DECOMPOSING,
+                TaskStatus.EXECUTING,
+                TaskStatus.VALIDATING,
+                TaskStatus.COMMITTING,
+                TaskStatus.REVIEWING,
+            ],
+            "completed": [TaskStatus.DONE],
+            "failed": [TaskStatus.FAILED, TaskStatus.CANCELLED],
+        }
+
+        if status in status_groups:
+            target_statuses = status_groups[status]
+            summaries = [s for s in summaries if s.status in target_statuses]
+
+    # Sort by created_at descending (newest first)
+    summaries.sort(key=lambda x: x.created_at, reverse=True)
 
     return summaries
 

@@ -9,10 +9,14 @@ import { CostBadge } from "../../components/CostBadge";
 export const TaskList: React.FC = () => {
   const { create } = useNavigation();
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
+  const [statusFilter, setStatusFilter] = useState<"all" | "in_progress" | "completed" | "failed">("all");
 
   const { data, isLoading, refetch } = useList({
     resource: "tasks",
     sorters: [{ field: "created_at", order: sortOrder }],
+    filters: statusFilter !== "all"
+      ? [{ field: "status", operator: "eq", value: statusFilter }]
+      : [],
     queryOptions: {
       refetchInterval: 2000, // Auto-refresh every 2 seconds
     },
@@ -31,6 +35,17 @@ export const TaskList: React.FC = () => {
             options={[
               { label: "Newest First", value: "desc" },
               { label: "Oldest First", value: "asc" },
+            ]}
+          />
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            style={{ width: 160 }}
+            options={[
+              { label: "All Tasks", value: "all" },
+              { label: "In Progress", value: "in_progress" },
+              { label: "Completed", value: "completed" },
+              { label: "Failed", value: "failed" },
             ]}
           />
           <Button

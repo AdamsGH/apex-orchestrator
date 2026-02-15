@@ -42,7 +42,7 @@ async def analyze_node(state: OrchestratorState) -> dict[str, Any]:
         await engine.initialize()
         logger.debug("ContextEngine initialized successfully")
         
-        # Gather context for the task
+        # Gather context for the task (uses hybrid search: code + docs)
         context_dict = await engine.get_context_for_task(state['task_description'])
         logger.info(f"Context gathered: {len(context_dict.get('rag_results', []))} RAG results")
         

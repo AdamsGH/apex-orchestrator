@@ -63,6 +63,7 @@ class CodebaseIndexer:
             '.goose',
             '.claude',
             '.aider',
+            '.history',  # VSCode history extension
             'todo',
             'apex',  # Orchestrator code should not edit itself
         }

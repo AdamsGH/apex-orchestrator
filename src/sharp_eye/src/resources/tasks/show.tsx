@@ -1,9 +1,8 @@
 import { useShow, useUpdate } from "@refinedev/core";
-import { Show } from "@refinedev/antd";
-import { Descriptions, Tabs, Button, Typography, Popconfirm, App } from "antd";
-import { StopOutlined, RedoOutlined } from "@ant-design/icons";
+import { Descriptions, Tabs, Button, Typography, Popconfirm, App, Tooltip, Card, Row, Col, Statistic, Tag, Space, theme } from "antd";
+import { StopOutlined, RedoOutlined, DollarOutlined, ClockCircleOutlined, CodeOutlined, ThunderboltOutlined, ArrowLeftOutlined } from "@ant-design/icons";
 import { useNavigate, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { StatusTag } from "../../components/StatusTag";
 import { CostBadge } from "../../components/CostBadge";
 import { WaveProgress } from "../../components/WaveProgress";
@@ -21,6 +20,8 @@ interface TaskData {
     tokens_used?: number;
     cost?: number;
     model?: string;
+    duration?: number;
+    call_count?: number;
   }>;
   subtasks: {
     id: number;
@@ -42,6 +43,7 @@ interface TaskData {
 }
 
 export const TaskShow: React.FC = () => {
+  const { token } = theme.useToken();
   const { message } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -63,6 +65,37 @@ export const TaskShow: React.FC = () => {
       navigate(`/graph/${task.run_id}`);
     }
   }, [task?.status, task?.run_id, navigate, location.state]);
+
+  // Compute totals
+  const totals = useMemo(() => {
+    if (!task) return { cost: 0, tokens: 0, duration: 0, calls: 0 };
+
+    let cost = 0;
+    let tokens = 0;
+    let duration = 0;
+    let calls = 0;
+
+    // Worker results
+    if (task.results) {
+      Object.values(task.results).forEach((r) => {
+        cost += r.cost ?? 0;
+        tokens += r.tokens_used ?? 0;
+        duration = Math.max(duration, r.duration ?? 0);
+        calls += r.call_count ?? 0;
+      });
+    }
+
+    // Phase metrics
+    if (task.phase_metrics) {
+      Object.values(task.phase_metrics).forEach((m) => {
+        cost += m.cost ?? 0;
+        tokens += m.tokens_used ?? 0;
+        calls += m.call_count ?? 0;
+      });
+    }
+
+    return { cost, tokens, duration, calls };
+  }, [task]);
 
   const handleCancel = () => {
     if (!task?.run_id) return;
@@ -109,11 +142,26 @@ export const TaskShow: React.FC = () => {
     }
   };
 
+  const completedCount = task?.subtasks?.filter(
+    (st) => task?.results?.[st.id]?.success
+  ).length ?? 0;
+  const totalCount = task?.subtasks?.length ?? 0;
+
   return (
-    <Show
-      headerButtons={({ defaultButtons }) => (
-        <>
-          {defaultButtons}
+    <Card
+      variant="borderless"
+      title={
+        <Space>
+          <Button
+            type="text"
+            icon={<ArrowLeftOutlined />}
+            onClick={() => navigate("/tasks")}
+          />
+          <span>Task Details</span>
+        </Space>
+      }
+      extra={
+        <Space>
           {isRunning && (
             <Popconfirm
               title="Cancel this task?"
@@ -136,24 +184,60 @@ export const TaskShow: React.FC = () => {
               Retry
             </Button>
           )}
-        </>
-      )}
+        </Space>
+      }
     >
+      {/* Summary stats row */}
+      <Row gutter={16} style={{ marginBottom: 16 }}>
+        <Col span={6}>
+          <Card size="small" variant="borderless" style={{ background: token.colorBgContainer }}>
+            <Statistic
+              title="Status"
+              valueRender={() => <StatusTag status={task?.status} />}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card size="small" variant="borderless" style={{ background: token.colorBgContainer }}>
+            <Statistic
+              title="Total Cost"
+              value={totals.cost}
+              precision={4}
+              prefix={<DollarOutlined />}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card size="small" variant="borderless" style={{ background: token.colorBgContainer }}>
+            <Statistic
+              title="Tokens"
+              value={totals.tokens}
+              prefix={<ThunderboltOutlined />}
+              formatter={(val) => Number(val).toLocaleString()}
+            />
+          </Card>
+        </Col>
+        <Col span={6}>
+          <Card size="small" variant="borderless" style={{ background: token.colorBgContainer }}>
+            <Statistic
+              title="Subtasks"
+              value={completedCount}
+              suffix={`/ ${totalCount}`}
+              prefix={<CodeOutlined />}
+            />
+          </Card>
+        </Col>
+      </Row>
+
       <Descriptions bordered column={2} size="small">
         <Descriptions.Item label="Run ID">
           <Typography.Text copyable>{task?.run_id}</Typography.Text>
         </Descriptions.Item>
-        <Descriptions.Item label="Status">
-          <StatusTag status={task?.status} />
-        </Descriptions.Item>
-        <Descriptions.Item label="Description" span={2}>
-          {task?.task_description}
-        </Descriptions.Item>
         <Descriptions.Item label="Retries">
           {task?.retry_count ?? 0}
         </Descriptions.Item>
-        <Descriptions.Item label="Subtasks">
-          {task?.subtasks?.length ?? 0}
+        <Descriptions.Item label="Description" span={2}>
+          {task?.task_description}
         </Descriptions.Item>
       </Descriptions>
 
@@ -179,36 +263,87 @@ export const TaskShow: React.FC = () => {
           },
           {
             key: "subtasks",
-            label: "Subtasks",
+            label: `Subtasks (${totalCount})`,
             children: (
-              <div>
-                {task?.subtasks?.map((st) => (
-                  <Descriptions
-                    key={st.id}
-                    bordered
-                    size="small"
-                    column={2}
-                    style={{ marginBottom: 8 }}
-                  >
-                    <Descriptions.Item label="ID">{st.id}</Descriptions.Item>
-                    <Descriptions.Item label="Status">
-                      <StatusTag status={st.status} />
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Description" span={2}>
-                      {st.description}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Model">{st.model}</Descriptions.Item>
-                    <Descriptions.Item label="Files">
-                      {st.files?.join(", ") || "—"}
-                    </Descriptions.Item>
-                  </Descriptions>
-                ))}
+              <Row gutter={[12, 12]}>
+                {task?.subtasks?.map((st) => {
+                  const result = task?.results?.[st.id];
+                  const actualModel = result?.model || st.model;
+                  const displayModel = actualModel.includes("/")
+                    ? actualModel.split("/").pop()
+                    : actualModel;
+                  const isSuccess = result?.success === true;
+                  const isFailed = result?.success === false;
+
+                  return (
+                    <Col key={st.id} xs={24} lg={12}>
+                      <Card
+                        size="small"
+                        style={{
+                          borderLeft: `3px solid ${
+                            isSuccess ? "#52c41a" : isFailed ? "#ff4d4f" : "#d9d9d9"
+                          }`,
+                        }}
+                        title={
+                          <Space>
+                            <Tag style={{ margin: 0 }}>#{st.id}</Tag>
+                            <StatusTag status={st.status} />
+                            {result?.cost != null && <CostBadge cost={result.cost} />}
+                          </Space>
+                        }
+                        extra={
+                          <Tooltip title={actualModel}>
+                            <Tag color="blue">{displayModel}</Tag>
+                          </Tooltip>
+                        }
+                      >
+                        <Typography.Paragraph
+                          style={{ marginBottom: 8, fontSize: 13 }}
+                          ellipsis={{ rows: 2, expandable: true }}
+                        >
+                          {st.description}
+                        </Typography.Paragraph>
+
+                        {(st.files?.length > 0 || result) && (
+                          <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                            {st.files?.length > 0 && (
+                              <div>
+                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                  Files:{" "}
+                                </Typography.Text>
+                                {st.files.map((f) => (
+                                  <Tag key={f} style={{ fontSize: 11, marginBottom: 2 }}>{f}</Tag>
+                                ))}
+                              </div>
+                            )}
+                            {result && (
+                              <Space size="middle" style={{ fontSize: 12 }}>
+                                {result.tokens_used != null && (
+                                  <Typography.Text type="secondary">
+                                    <ThunderboltOutlined /> {result.tokens_used.toLocaleString()} tokens
+                                  </Typography.Text>
+                                )}
+                                {result.duration != null && (
+                                  <Typography.Text type="secondary">
+                                    <ClockCircleOutlined /> {result.duration.toFixed(1)}s
+                                  </Typography.Text>
+                                )}
+                              </Space>
+                            )}
+                          </Space>
+                        )}
+                      </Card>
+                    </Col>
+                  );
+                })}
                 {(!task?.subtasks || task.subtasks.length === 0) && (
-                  <Typography.Text type="secondary">
-                    No subtasks yet
-                  </Typography.Text>
+                  <Col span={24}>
+                    <Typography.Text type="secondary">
+                      No subtasks yet
+                    </Typography.Text>
+                  </Col>
                 )}
-              </div>
+              </Row>
             ),
           },
           {
@@ -251,6 +386,6 @@ export const TaskShow: React.FC = () => {
           },
         ]}
       />
-    </Show>
+    </Card>
   );
 };

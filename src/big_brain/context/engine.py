@@ -217,6 +217,7 @@ class ContextEngine:
             docs_count = sum(1 for r in results if r["source"] == "docs")
             avg_score = sum(r.get("score", 0) for r in results) / len(results) if results else 0
 
+            # Log to local metrics
             metric = SearchMetrics(
                 query=query,
                 code_count=code_count,
@@ -230,6 +231,13 @@ class ContextEngine:
             # Keep only last 100 searches
             if len(self._search_metrics) > 100:
                 self._search_metrics = self._search_metrics[-100:]
+
+            # Log to global API metrics (for UI display)
+            try:
+                from big_brain.api.routes.rag import log_search_metrics
+                log_search_metrics(query, code_count, docs_count, avg_score)
+            except Exception as e:
+                logger.debug(f"Failed to log search metrics to API: {e}")
 
             # Cache results
             self._search_cache[cache_key] = results
@@ -329,8 +337,8 @@ class ContextEngine:
         }
         
         try:
-            # 1. Perform RAG search
-            rag_results = await self.search(task, limit=5)
+            # 1. Perform RAG search (hybrid: code + docs)
+            rag_results = await self.hybrid_search(task, limit=10)
             context["rag_results"] = rag_results
             
             # Extract related files from RAG results
