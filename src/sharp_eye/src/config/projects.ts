@@ -9,14 +9,13 @@ export interface ProjectConfig {
 
 export const PROJECTS: ProjectConfig[] = [
   {
-    name: 'memes-bot',
-    path: '/home/adams/projects/memes-bot',
-    label: 'Memes Bot',
-    dockerComposePath: './docker/docker-compose.yml',
+    name: import.meta.env.VITE_PROJECT_NAME || 'workspace',
+    path: '/workspace',
+    label: import.meta.env.VITE_PROJECT_LABEL || 'Target Project',
+    dockerComposePath: import.meta.env.VITE_PROJECT_DOCKER_COMPOSE_PATH || '/workspace/docker/docker-compose.yml',
     gitRemoteUrl: 'origin',
-    apiDocsUrl: 'http://localhost:8001/api/docs',
+    apiDocsUrl: import.meta.env.VITE_PROJECT_API_DOCS_URL, // API целевого проекта (опционально)
   },
-  // Future projects can be added here
 ];
 
 export const getProject = (name: string): ProjectConfig | undefined => {

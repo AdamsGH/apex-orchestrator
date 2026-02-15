@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from big_brain.api.routes import database, docker, git, graph, logs, mcp, rag, runs, skills, stats, stream, tasks
+from big_brain.api.routes import database, docker, env, git, graph, logs, mcp, rag, runs, skills, stats, stream, tasks
 from big_brain.config import config
 from big_brain.graph.builder import build_graph
 from big_brain.utils.cost_tracking import register_litellm_callback
@@ -145,6 +145,7 @@ app.include_router(stats.router)
 app.include_router(database.router)
 app.include_router(git.router)
 app.include_router(docker.router)
+app.include_router(env.router)
 app.include_router(graph.router)
 app.include_router(stream.router)
 app.include_router(rag.router)

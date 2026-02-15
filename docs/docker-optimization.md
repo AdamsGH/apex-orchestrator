@@ -136,7 +136,7 @@ CMD ["uvicorn", "big_brain.api.app:app", "--host", "0.0.0.0", "--port", "8585"]
 **Old Dockerfile**:
 ```dockerfile
 COPY apex/tests /app/tests         # ❌ Not needed in production
-COPY src /app/src                  # ❌ memes-bot code (1.9MB)
+COPY src /app/src                  # ❌ project code (1.9MB)
 ```
 
 **New Dockerfile**:

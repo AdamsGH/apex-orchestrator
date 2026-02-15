@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Table, Tag, Space, Button, Spin, Empty, Descriptions, Timeline } from 'antd';
-import { BranchesOutlined, ReloadOutlined, CloudOutlined } from '@ant-design/icons';
+import { Card, Table, Tag, Space, Button, Spin, Empty, Descriptions, Timeline, message, Alert } from 'antd';
+import { BranchesOutlined, ReloadOutlined, CloudOutlined, SyncOutlined, DownloadOutlined } from '@ant-design/icons';
 
 interface GitCommit {
   hash: string;
@@ -28,13 +28,22 @@ interface GitInfoData {
   error?: string;
 }
 
+interface Submodule {
+  path: string;
+  status: 'clean' | 'modified' | 'uninitialized' | 'unknown';
+  commit: string;
+  branch: string;
+}
+
 interface GitSubTabProps {
   onFileChangesUpdate?: (changes: FileChange[]) => void;
 }
 
 export const GitSubTab: React.FC<GitSubTabProps> = ({ onFileChangesUpdate }) => {
   const [gitInfo, setGitInfo] = useState<GitInfoData | null>(null);
+  const [submodules, setSubmodules] = useState<Submodule[]>([]);
   const [loading, setLoading] = useState(false);
+  const [submoduleLoading, setSubmoduleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const fetchGitInfo = async () => {
@@ -67,8 +76,63 @@ export const GitSubTab: React.FC<GitSubTabProps> = ({ onFileChangesUpdate }) => 
     }
   };
 
+  const fetchSubmodules = async () => {
+    try {
+      setSubmoduleLoading(true);
+      const response = await fetch('/api/git/submodules');
+      const data = await response.json();
+
+      if (data.submodules) {
+        setSubmodules(data.submodules);
+      }
+    } catch (err) {
+      console.error('Failed to fetch submodules:', err);
+    } finally {
+      setSubmoduleLoading(false);
+    }
+  };
+
+  const handleInitSubmodules = async () => {
+    try {
+      setSubmoduleLoading(true);
+      const response = await fetch('/api/git/submodules/init', { method: 'POST' });
+      const data = await response.json();
+
+      if (data.success) {
+        message.success('Submodules initialized');
+        fetchSubmodules();
+      } else {
+        message.error(data.error || 'Failed to initialize submodules');
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Failed to initialize submodules');
+    } finally {
+      setSubmoduleLoading(false);
+    }
+  };
+
+  const handleUpdateSubmodules = async () => {
+    try {
+      setSubmoduleLoading(true);
+      const response = await fetch('/api/git/submodules/update', { method: 'POST' });
+      const data = await response.json();
+
+      if (data.success) {
+        message.success('Submodules updated');
+        fetchSubmodules();
+      } else {
+        message.error(data.error || 'Failed to update submodules');
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Failed to update submodules');
+    } finally {
+      setSubmoduleLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchGitInfo();
+    fetchSubmodules();
     // Auto-refresh every 10 seconds
     const interval = setInterval(fetchGitInfo, 10000);
     return () => clearInterval(interval);
@@ -180,7 +244,7 @@ export const GitSubTab: React.FC<GitSubTabProps> = ({ onFileChangesUpdate }) => 
         </Card>
       )}
 
-      <Card title="Recent Commits" size="small">
+      <Card title="Recent Commits" size="small" style={{ marginBottom: 16 }}>
         {gitInfo.recent_commits.length === 0 ? (
           <Empty description="No commits yet" />
         ) : (
@@ -198,6 +262,78 @@ export const GitSubTab: React.FC<GitSubTabProps> = ({ onFileChangesUpdate }) => 
                 </div>
               ),
             }))}
+          />
+        )}
+      </Card>
+
+      <Card
+        title={<Space><SyncOutlined />Git Submodules</Space>}
+        extra={
+          <Space>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={handleInitSubmodules}
+              loading={submoduleLoading}
+            >
+              Init
+            </Button>
+            <Button
+              size="small"
+              icon={<SyncOutlined />}
+              onClick={handleUpdateSubmodules}
+              loading={submoduleLoading}
+            >
+              Update
+            </Button>
+          </Space>
+        }
+      >
+        {submodules.length === 0 ? (
+          <Empty description="No submodules found" />
+        ) : (
+          <Table<Submodule>
+            dataSource={submodules}
+            columns={[
+              {
+                title: 'Status',
+                dataIndex: 'status',
+                key: 'status',
+                width: 100,
+                render: (status: string) => {
+                  const statusColors: Record<string, string> = {
+                    'clean': 'green',
+                    'modified': 'orange',
+                    'uninitialized': 'red',
+                    'unknown': 'default',
+                  };
+                  return <Tag color={statusColors[status] || 'default'}>{status}</Tag>;
+                },
+              },
+              {
+                title: 'Path',
+                dataIndex: 'path',
+                key: 'path',
+                render: (path: string) => <code style={{ fontSize: 11 }}>{path}</code>,
+              },
+              {
+                title: 'Commit',
+                dataIndex: 'commit',
+                key: 'commit',
+                width: 80,
+                render: (commit: string) => <code style={{ fontSize: 10 }}>{commit}</code>,
+              },
+              {
+                title: 'Branch',
+                dataIndex: 'branch',
+                key: 'branch',
+                width: 120,
+                render: (branch: string) => <Tag>{branch}</Tag>,
+              },
+            ]}
+            pagination={false}
+            size="small"
+            rowKey="path"
           />
         )}
       </Card>

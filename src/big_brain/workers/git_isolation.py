@@ -8,6 +8,8 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from big_brain.config import config
+
 logger = logging.getLogger(__name__)
 
 
@@ -108,17 +110,17 @@ async def create_worktree(workspace: str, subtask_id: int) -> str:
         await _run_git("config", "user.email", email, cwd=worktree_path)
         logger.debug("Set user.email=%s in worktree", email)
     else:
-        # Fallback to default
-        await _run_git("config", "user.email", "apex@orchestrator.local", cwd=worktree_path)
-        logger.debug("Set default user.email in worktree")
-    
+        # Fallback to configured default
+        await _run_git("config", "user.email", config.git_user_email, cwd=worktree_path)
+        logger.debug("Set default user.email in worktree: %s", config.git_user_email)
+
     if rc_name == 0 and name:
         await _run_git("config", "user.name", name, cwd=worktree_path)
         logger.debug("Set user.name=%s in worktree", name)
     else:
-        # Fallback to default
-        await _run_git("config", "user.name", "APEX Orchestrator", cwd=worktree_path)
-        logger.debug("Set default user.name in worktree")
+        # Fallback to configured default
+        await _run_git("config", "user.name", config.git_user_name, cwd=worktree_path)
+        logger.debug("Set default user.name in worktree: %s", config.git_user_name)
 
     # Verify git is accessible in worktree
     rc_verify, stdout_verify, stderr_verify = await _run_git("rev-parse", "--git-dir", cwd=worktree_path)

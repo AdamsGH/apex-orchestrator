@@ -1178,3 +1178,119 @@ async def create_pull_request(request: GitPullRequestRequest) -> GitPullRequestR
             title=request.title,
             error=str(e)
         )
+
+
+# Submodule management endpoints
+
+@router.get("/submodules")
+async def list_submodules() -> dict:
+    """List all git submodules with their status.
+
+    Returns:
+        Dictionary with submodule information
+    """
+    try:
+        workspace = config.workspace_root
+
+        # Get submodule status
+        rc, status_output, stderr = await _run_git(
+            "submodule", "status",
+            cwd=workspace
+        )
+
+        if rc != 0:
+            return {"submodules": [], "error": stderr}
+
+        submodules = []
+        for line in status_output.strip().split("\n"):
+            if not line:
+                continue
+
+            # Parse: [+/-/ ]<hash> <path> [(<branch>)]
+            match = re.match(r'^([ +-])([a-f0-9]+)\s+(\S+)(?:\s+\(([^)]+)\))?$', line)
+            if match:
+                status_char, commit_hash, path, branch = match.groups()
+
+                status_map = {
+                    ' ': 'clean',
+                    '+': 'modified',
+                    '-': 'uninitialized',
+                }
+
+                submodules.append({
+                    "path": path,
+                    "status": status_map.get(status_char, 'unknown'),
+                    "commit": commit_hash[:7],
+                    "branch": branch or "detached",
+                })
+
+        return {"submodules": submodules, "error": None}
+
+    except Exception as e:
+        logger.error(f"List submodules error: {e}", exc_info=True)
+        return {"submodules": [], "error": str(e)}
+
+
+@router.post("/submodules/init")
+async def init_submodules() -> dict:
+    """Initialize and update all git submodules.
+
+    Returns:
+        Result of initialization
+    """
+    try:
+        workspace = config.workspace_root
+
+        # Initialize submodules
+        rc, _, stderr = await _run_git(
+            "submodule", "update", "--init", "--recursive",
+            cwd=workspace
+        )
+
+        if rc != 0:
+            return {"success": False, "error": stderr}
+
+        logger.info("Submodules initialized successfully")
+        return {"success": True, "message": "Submodules initialized"}
+
+    except Exception as e:
+        logger.error(f"Init submodules error: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}
+
+
+@router.post("/submodules/update")
+async def update_submodules(recursive: bool = Query(True)) -> dict:
+    """Update all git submodules to their remote state.
+
+    Args:
+        recursive: If True, update recursively
+
+    Returns:
+        Result of update
+    """
+    try:
+        workspace = config.workspace_root
+
+        # Build command
+        cmd = ["submodule", "update", "--remote"]
+        if recursive:
+            cmd.append("--recursive")
+
+        rc, stdout, stderr = await _run_git(
+            *cmd,
+            cwd=workspace
+        )
+
+        if rc != 0:
+            return {"success": False, "error": stderr}
+
+        logger.info("Submodules updated successfully")
+        return {
+            "success": True,
+            "message": "Submodules updated",
+            "output": stdout.strip() if stdout else ""
+        }
+
+    except Exception as e:
+        logger.error(f"Update submodules error: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}

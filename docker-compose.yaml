@@ -1,16 +1,27 @@
 # APEX - Autonomous Parallel EXecution
+#
+# Port Configuration:
+# Customize these ports if conflicts occur in your environment
+# Set via environment: APEX_PORT_QDRANT=7350 docker compose up
+#
+# Default port mapping:
+# - 7350 → Qdrant (6333)
+# - 7351 → MCP Server (3000)
+# - 7352 → Orchestrator API (8585)
+# - 7353 → Orchestrator UI (5174)
 
 services:
   qdrant:
     image: qdrant/qdrant:latest
     container_name: orchestrator-qdrant
     ports:
-      - "7350:6333"
+      - "${APEX_PORT_QDRANT:-7350}:6333"
     volumes:
       - qdrant_data:/qdrant/storage
     environment:
       - QDRANT_API_KEY=${QDRANT_API_KEY:-}
       - QDRANT__TELEMETRY_DISABLED=true
+      - TZ=${TZ:-}
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && echo -e 'GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q 'HTTP/1.1 200' <&3"]
       # test: ["CMD", "wget", "-q", "-O-", "http://localhost:6333/"]
@@ -27,7 +38,7 @@ services:
       dockerfile: dockerfiles/Dockerfile.mcp-server
     container_name: orchestrator-hands # ✋ MCP-серверы
     ports:
-      - "7351:3000"
+      - "${APEX_PORT_MCP:-7351}:3000"
     volumes:
       - ./src/quick_hands:/app/src:ro
       - ./src/quick_hands/package.json:/app/package.json:ro
@@ -42,6 +53,7 @@ services:
     environment:
       - NODE_ENV=development
       - WORKSPACE_ROOT=/workspace
+      - TZ=${TZ:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:3000/health"]
       interval: 10s
@@ -55,9 +67,9 @@ services:
     build:
       context: .
       dockerfile: dockerfiles/Dockerfile.orchestrator
-    container_name: orchestrator-brain # 🧠 LangGraph + FastAPI 
+    container_name: orchestrator-brain # 🧠 LangGraph + FastAPI
     ports:
-      - "7352:8585"
+      - "${APEX_PORT_API:-7352}:8585"
     volumes:
       - ./src/big_brain:/app/big_brain:ro
       # Mount workspace for code analysis and execution
@@ -74,6 +86,7 @@ services:
       mcp-server:
         condition: service_healthy
     environment:
+      - TZ=${TZ:-}
       - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - MCP_SERVER_URL=http://mcp-server:3000
@@ -99,6 +112,8 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - SUGGESTION_MODEL=${SUGGESTION_MODEL:-anthropic/claude-haiku-4.5}
       - SUGGESTION_TEMPERATURE=${SUGGESTION_TEMPERATURE:-0.3}
+      - PROJECT_DOCKER_COMPOSE_PATH=${PROJECT_DOCKER_COMPOSE_PATH:-/workspace/docker/docker-compose.yml}
+      - PROJECT_ENV_PATH=${PROJECT_ENV_PATH:-}
       - PYTHONUNBUFFERED=1
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8585/health"]
@@ -115,7 +130,7 @@ services:
       dockerfile: dockerfiles/Dockerfile.orchestrator-ui
     container_name: orchestrator-eye # 👁️ Refine + React Flow
     ports:
-      - "7353:5174"
+      - "${APEX_PORT_UI:-7353}:5174"
     volumes:
       - ./src/sharp_eye/src:/app/src:rw
       - ./src/sharp_eye/index.html:/app/index.html:rw
@@ -124,7 +139,12 @@ services:
       orchestrator:
         condition: service_healthy
     environment:
+      - TZ=${TZ:-}
       - VITE_API_URL=http://orchestrator:8585
+      - VITE_PROJECT_NAME=${VITE_PROJECT_NAME:-workspace}
+      - VITE_PROJECT_LABEL=${VITE_PROJECT_LABEL:-Target Project}
+      - VITE_PROJECT_API_DOCS_URL=${VITE_PROJECT_API_DOCS_URL}
+      - VITE_PROJECT_DOCKER_COMPOSE_PATH=${VITE_PROJECT_DOCKER_COMPOSE_PATH:-/workspace/docker/docker-compose.yml}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://localhost:5174"]
       interval: 10s

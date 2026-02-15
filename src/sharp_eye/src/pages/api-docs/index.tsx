@@ -7,7 +7,6 @@ import {
 } from "@ant-design/icons";
 
 const { Title, Text, Paragraph } = Typography;
-const { Panel } = Collapse;
 
 interface Endpoint {
   method: "GET" | "POST" | "DELETE";
@@ -150,20 +149,18 @@ export const ApiDocsPage: React.FC = () => {
         defaultActiveKey={["0"]}
         accordion={false}
         style={{ marginTop: 16 }}
-      >
-        {endpoints.map((endpoint, index) => (
-          <Panel
-            key={index}
-            header={
-              <Space>
-                <Tag color={getMethodColor(endpoint.method)} icon={getMethodIcon(endpoint.method)}>
-                  {endpoint.method}
-                </Tag>
-                <Text code>{endpoint.path}</Text>
-                <Text type="secondary">{endpoint.description}</Text>
-              </Space>
-            }
-          >
+        items={endpoints.map((endpoint, index) => ({
+          key: String(index),
+          label: (
+            <Space>
+              <Tag color={getMethodColor(endpoint.method)} icon={getMethodIcon(endpoint.method)}>
+                {endpoint.method}
+              </Tag>
+              <Text code>{endpoint.path}</Text>
+              <Text type="secondary">{endpoint.description}</Text>
+            </Space>
+          ),
+          children: (
             <Space direction="vertical" style={{ width: "100%" }} size="middle">
               <div>
                 <Text strong>Description:</Text>
@@ -256,9 +253,9 @@ export const ApiDocsPage: React.FC = () => {
                 </Card>
               </div>
             </Space>
-          </Panel>
-        ))}
-      </Collapse>
+          ),
+        }))}
+      />
 
       <Card
         title="Task Status Values"

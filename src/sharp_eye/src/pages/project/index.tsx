@@ -5,6 +5,7 @@ import { APISubTab } from './APISubTab';
 import { ContainersSubTab } from './ContainersSubTab';
 import { GitSubTab } from './GitSubTab';
 import { PRCommitSubTab } from './PRCommitSubTab';
+import { EnvSubTab } from './EnvSubTab';
 import { FolderOpenOutlined } from '@ant-design/icons';
 
 interface FileChange {
@@ -59,6 +60,11 @@ export const ProjectPage: React.FC = () => {
               key: 'containers',
               label: 'Containers',
               children: <ContainersSubTab project={selectedProject} />,
+            },
+            {
+              key: 'env',
+              label: 'Environment',
+              children: <EnvSubTab project={selectedProject} />,
             },
             {
               key: 'git',

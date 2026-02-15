@@ -205,3 +205,74 @@ async def get_all_logs(
         }
 
     return all_logs
+
+
+@router.get("/container/{container_name}")
+async def get_container_logs(
+    container_name: str,
+    tail: int = Query(default=100, ge=1, le=10000, description="Number of lines to tail"),
+    follow: bool = Query(default=False, description="Follow log output (streaming)"),
+):
+    """Get logs from any container by its name.
+
+    Args:
+        container_name: Container name (can be any Docker container)
+        tail: Number of recent log lines to return
+        follow: If true, streams logs in real-time
+
+    Returns:
+        Container logs as text or streaming response
+    """
+    try:
+        async with aiodocker.Docker() as docker:
+            # Get container
+            try:
+                container = await docker.containers.get(container_name)
+            except aiodocker.exceptions.DockerError as e:
+                raise HTTPException(404, f"Container not found: {container_name}")
+
+            # Check if running
+            info = await container.show()
+            if not info["State"]["Running"]:
+                raise HTTPException(400, f"Container is not running: {container_name}")
+
+            if follow:
+                # Streaming response for follow mode
+                async def stream_logs() -> AsyncIterator[bytes]:
+                    try:
+                        async for log_line in container.log(
+                            stdout=True,
+                            stderr=True,
+                            follow=True,
+                            tail=tail,
+                        ):
+                            yield log_line.encode() if isinstance(log_line, str) else log_line
+                    except Exception as e:
+                        logger.error(f"Error streaming logs from {container_name}: {e}")
+                        raise
+
+                return StreamingResponse(
+                    stream_logs(),
+                    media_type="text/plain",
+                    headers={"Cache-Control": "no-cache"},
+                )
+            else:
+                # Non-streaming response
+                logs = await container.log(
+                    stdout=True,
+                    stderr=True,
+                    tail=tail,
+                )
+
+                log_text = "".join(logs)
+                return {
+                    "container": container_name,
+                    "logs": log_text,
+                    "lines": tail,
+                }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to fetch logs from {container_name}: {e}", exc_info=True)
+        raise HTTPException(500, f"Failed to fetch logs: {str(e)}")

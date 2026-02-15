@@ -94,12 +94,12 @@ cp .env.example .env
 ~/
 ├── apex-orchestrator/    ← independent
 │   ├── .git/
-│   └── docker-compose.standalone.yaml
+│   └── docker-compose.yaml
 ├── project-a/            ← target 1
 └── project-b/            ← target 2
 
 # Set workspace via env
-WORKSPACE_PATH=/path/to/target docker compose -f docker-compose.standalone.yaml up
+WORKSPACE_PATH=/path/to/target docker compose up
 ```
 
 ### Usage
@@ -108,16 +108,16 @@ WORKSPACE_PATH=/path/to/target docker compose -f docker-compose.standalone.yaml 
 # Start for project A
 cd ~/apex
 WORKSPACE_PATH=~/project-a \
-  docker compose -f docker-compose.standalone.yaml up -d
+  docker compose up -d
 
 # Run task
-docker compose -f docker-compose.standalone.yaml exec orchestrator \
+docker compose exec orchestrator \
   python -m big_brain "Task"
 
 # Switch to project B
-docker compose -f docker-compose.standalone.yaml down
+docker compose down
 WORKSPACE_PATH=~/project-b \
-  docker compose -f docker-compose.standalone.yaml up -d
+  docker compose up -d
 ```
 
 ### Advantages

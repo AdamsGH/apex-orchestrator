@@ -66,7 +66,7 @@ docker compose exec orchestrator python -m big_brain "Refactor code" --dry-run
 docker compose exec orchestrator python -m big_brain "Fix bug" --verbose
 
 # Standalone mode
-docker compose -f docker-compose.standalone.yaml exec orchestrator \
+docker compose exec orchestrator \
   python -m big_brain "Task"
 ```
 
@@ -185,9 +185,9 @@ git push
 
 ```bash
 git pull origin main
-docker compose -f docker-compose.standalone.yaml build --no-cache
-docker compose -f docker-compose.standalone.yaml down
-docker compose -f docker-compose.standalone.yaml up -d
+docker compose build --no-cache
+docker compose down
+docker compose up -d
 ```
 
 ### Docker Cleanup

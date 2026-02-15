@@ -1,0 +1,13 @@
+{
+  "projects": [
+    {
+      "name": "workspace",
+      "path": "/workspace",
+      "label": "Target Project",
+      "dockerComposePath": "/workspace/docker-compose.yml",
+      "gitRemoteUrl": "origin",
+      "apiDocsUrl": null,
+      "comment": "Configure via env vars: VITE_PROJECT_NAME, VITE_PROJECT_LABEL, VITE_PROJECT_API_DOCS_URL"
+    }
+  ]
+}

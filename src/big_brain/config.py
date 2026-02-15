@@ -191,6 +191,16 @@ class ApexConfig(BaseModel):
         default_factory=lambda: os.getenv("WORKSPACE_ROOT", "/workspace"),
     )
 
+    # Git configuration
+    git_user_name: str = Field(
+        default_factory=lambda: os.getenv("APEX_GIT_USER_NAME", "APEX Orchestrator"),
+        description="Git user name for commits",
+    )
+    git_user_email: str = Field(
+        default_factory=lambda: os.getenv("APEX_GIT_USER_EMAIL", "apex@orchestrator.local"),
+        description="Git user email for commits",
+    )
+
     embedding_model: str = Field(
         default_factory=lambda: os.getenv(
             "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"

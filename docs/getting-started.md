@@ -53,17 +53,17 @@ echo "OPENROUTER_API_KEY=your-key-here" >> .env
 export WORKSPACE_PATH=/path/to/your/project
 
 # 4. Start (using standalone config)
-docker compose -f docker-compose.standalone.yaml up -d
+docker compose up -d
 
 # 5. Wait for health checks
-docker compose -f docker-compose.standalone.yaml ps
+docker compose ps
 
 # 6. Index target project
-docker compose -f docker-compose.standalone.yaml exec orchestrator \
+docker compose exec orchestrator \
   python -m big_brain.context.indexer
 
 # 7. Run a task
-docker compose -f docker-compose.standalone.yaml exec orchestrator \
+docker compose exec orchestrator \
   python -m big_brain "Analyze project structure"
 ```
 
