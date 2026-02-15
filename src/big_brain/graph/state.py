@@ -181,7 +181,7 @@ class OrchestratorState(TypedDict):
     results: Annotated[dict[int, WorkerResult], _merge_dicts]
     phase_metrics: Annotated[dict[str, PhaseMetrics], _merge_dicts]
     validation_errors: list[str]
-    retry_count: Annotated[int, operator.add]
+    retry_count: int
     status: TaskStatus
     messages: Annotated[list[str], operator.add]
     require_review: bool

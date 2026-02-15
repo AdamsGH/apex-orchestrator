@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from litellm import acompletion
+
+from langchain_core.messages import HumanMessage
 
 from big_brain.config import config
 from big_brain.graph.state import SubTask
+from big_brain.utils.llm import create_llm
 from big_brain.api.models import (
     Suggestion,
     SuggestionType,
@@ -16,12 +18,22 @@ from big_brain.api.models import (
 )
 
 
+async def _llm_suggestion(prompt: str) -> dict[str, Any]:
+    """Call LLM for a suggestion and parse JSON response."""
+    llm = create_llm(
+        model=config.suggestion.model,
+        temperature=config.suggestion.temperature,
+    )
+    response = await llm.ainvoke([HumanMessage(content=prompt)])
+    return json.loads(response.content)
+
+
 async def generate_fix_deps_suggestion(
     subtasks: list[SubTask],
     waves: list[list[int]]
 ) -> Suggestion | None:
     """Identify and fix circular/missing dependencies using LLM."""
-    
+
     # Build dependency graph representation
     dep_graph = {}
     for st in subtasks:
@@ -30,7 +42,7 @@ async def generate_fix_deps_suggestion(
             "depends_on": st.depends_on,
             "files": st.files
         }
-    
+
     prompt = f"""Analyze this task dependency graph and identify issues:
 
 Dependency Graph:
@@ -61,25 +73,18 @@ Return a JSON object with:
 If no issues found, return {{"has_issues": false}}"""
 
     try:
-        response = await acompletion(
-            model=config.suggestion.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=config.suggestion.temperature,
-            response_format={"type": "json_object"}
-        )
-        
-        result = json.loads(response.choices[0].message.content)
-        
+        result = await _llm_suggestion(prompt)
+
         if not result.get("has_issues", False):
             return None
-        
+
         # Build suggested changes
         subtask_updates = []
         for fix in result.get("fixes", []):
             subtask_updates.append(SubTaskUpdateRequest(
                 depends_on=fix["new_depends_on"]
             ))
-        
+
         return Suggestion(
             type=SuggestionType.FIX_DEPS,
             description=result.get("description", "Fix dependency issues"),
@@ -98,41 +103,41 @@ async def generate_optimize_waves_suggestion(
     waves: list[list[int]]
 ) -> Suggestion | None:
     """Suggest wave reorganization for better parallelism using topological sort."""
-    
+
     # Build dependency graph
     dep_graph: dict[int, set[int]] = {st.id: set(st.depends_on) for st in subtasks}
-    
+
     # Topological sort with wave assignment
     in_degree = {st.id: len(st.depends_on) for st in subtasks}
     new_waves: list[list[int]] = []
     processed = set()
-    
+
     while len(processed) < len(subtasks):
         # Find all tasks with no unprocessed dependencies
         current_wave = [
             st_id for st_id in dep_graph.keys()
             if st_id not in processed and all(dep in processed for dep in dep_graph[st_id])
         ]
-        
+
         if not current_wave:
             # Circular dependency detected, can't optimize
             return None
-        
+
         new_waves.append(current_wave)
         processed.update(current_wave)
-    
+
     # Check if new waves are different and better
     if new_waves == waves:
         return None
-    
+
     old_score = calculate_parallelism_score(subtasks, waves)
     new_score = calculate_parallelism_score(subtasks, new_waves)
-    
+
     if new_score <= old_score:
         return None
-    
+
     improvement = (new_score - old_score) / old_score * 100
-    
+
     return Suggestion(
         type=SuggestionType.OPTIMIZE_WAVES,
         description=f"Reorganize waves to improve parallelism by {improvement:.1f}%",
@@ -147,15 +152,15 @@ async def generate_split_subtask_suggestion(
     subtasks: list[SubTask]
 ) -> list[Suggestion]:
     """Suggest splitting large/complex subtasks using LLM."""
-    
+
     suggestions = []
-    
+
     # Identify candidates for splitting (long descriptions, many files)
     candidates = [
         st for st in subtasks
         if len(st.description) > 200 or len(st.files) > 5
     ]
-    
+
     for subtask in candidates[:3]:  # Limit to top 3 candidates
         prompt = f"""Analyze this subtask and determine if it should be split into smaller tasks:
 
@@ -181,15 +186,8 @@ Return JSON:
 }}"""
 
         try:
-            response = await acompletion(
-                model=config.suggestion.model,
-                messages=[{"role": "user", "content": prompt}],
-                temperature=config.suggestion.temperature,
-                response_format={"type": "json_object"}
-            )
-            
-            result = json.loads(response.choices[0].message.content)
-            
+            result = await _llm_suggestion(prompt)
+
             if result.get("should_split", False):
                 new_subtasks = [
                     SubTaskCreateRequest(
@@ -200,7 +198,7 @@ Return JSON:
                     )
                     for st in result.get("new_subtasks", [])
                 ]
-                
+
                 suggestions.append(Suggestion(
                     type=SuggestionType.SPLIT_SUBTASK,
                     description=f"Split subtask #{subtask.id}: {result.get('reason', 'Too complex')}",
@@ -213,7 +211,7 @@ Return JSON:
         except Exception as e:
             print(f"Error generating split suggestion for subtask {subtask.id}: {e}")
             continue
-    
+
     return suggestions
 
 
@@ -221,10 +219,10 @@ async def generate_merge_subtasks_suggestion(
     subtasks: list[SubTask]
 ) -> list[Suggestion]:
     """Suggest merging related subtasks using LLM."""
-    
+
     if len(subtasks) < 3:
         return []  # Not enough subtasks to merge
-    
+
     # Build subtask summary for LLM
     subtask_summary = [
         {
@@ -235,7 +233,7 @@ async def generate_merge_subtasks_suggestion(
         }
         for st in subtasks
     ]
-    
+
     prompt = f"""Analyze these subtasks and identify groups that could be merged:
 
 Subtasks:
@@ -263,15 +261,8 @@ Return JSON:
 Only suggest merges with confidence > 0.6"""
 
     try:
-        response = await acompletion(
-            model=config.suggestion.model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=config.suggestion.temperature,
-            response_format={"type": "json_object"}
-        )
-        
-        result = json.loads(response.choices[0].message.content)
-        
+        result = await _llm_suggestion(prompt)
+
         suggestions = []
         for group in result.get("merge_groups", []):
             if group.get("confidence", 0) > 0.6:
@@ -289,7 +280,7 @@ Only suggest merges with confidence > 0.6"""
                         )]
                     )
                 ))
-        
+
         return suggestions
     except Exception as e:
         print(f"Error generating merge suggestions: {e}")
@@ -301,18 +292,18 @@ def calculate_parallelism_score(
     waves: list[list[int]]
 ) -> float:
     """Calculate parallelism score (0-1).
-    
+
     Score = average wave size / total subtasks
     Higher score = more parallelism
     """
     if not subtasks or not waves:
         return 0.0
-    
+
     total_subtasks = len(subtasks)
     avg_wave_size = sum(len(wave) for wave in waves) / len(waves)
-    
+
     # Normalize: perfect parallelism (all in one wave) = 1.0
     # No parallelism (one per wave) = 1/total_subtasks
     score = avg_wave_size / total_subtasks
-    
+
     return min(1.0, max(0.0, score))

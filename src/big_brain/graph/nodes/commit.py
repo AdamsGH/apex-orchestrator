@@ -10,7 +10,7 @@ from pathlib import Path
 
 from big_brain.config import config
 from big_brain.graph.state import OrchestratorState, PhaseMetrics, TaskStatus
-from big_brain.workers.git_isolation import cleanup_worktree
+from big_brain.workers.git_isolation import cleanup_worktree, cleanup_all_worktrees
 
 logger = logging.getLogger(__name__)
 
@@ -36,15 +36,7 @@ async def commit_node(state: OrchestratorState) -> dict:
     
     # Cleanup all worktrees from subtasks
     workspace = config.workspace_root
-    subtasks = state.get("subtasks", [])
-    for subtask in subtasks:
-        worktree_path = subtask.get("worktree_path")
-        if worktree_path and worktree_path != workspace:
-            try:
-                await cleanup_worktree(worktree_path, workspace)
-                logger.info("Cleaned up worktree for subtask %d", subtask["id"])
-            except Exception as e:
-                logger.warning("Failed to cleanup worktree %s: %s", worktree_path, e)
+    await cleanup_all_worktrees(workspace)
     
     # Collect all changed files
     changed_files: list[str] = []
@@ -157,6 +149,24 @@ async def commit_node(state: OrchestratorState) -> dict:
                 logger.warning(f"Failed to delete branch {branch_name}: {stderr.decode()}")
             else:
                 logger.info(f"Deleted stale branch {branch_name}")
+        
+        # Squash any interim retry commits
+        proc = await asyncio.create_subprocess_exec(
+            "git", "log", "--oneline", "-10",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            cwd=config.workspace_root,
+        )
+        stdout, _ = await proc.communicate()
+        interim_count = stdout.decode().count("apex: interim commit for retry")
+        if interim_count > 0:
+            # Soft reset to before interim commits
+            proc = await asyncio.create_subprocess_exec(
+                "git", "reset", "--soft", f"HEAD~{interim_count}",
+                cwd=config.workspace_root,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            await proc.communicate()
+            logger.info("Squashed %d interim retry commits", interim_count)
         
         # Always create fresh branch from current HEAD
         messages.append(f"Creating fresh branch {branch_name}...")

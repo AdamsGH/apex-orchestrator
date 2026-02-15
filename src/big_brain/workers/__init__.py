@@ -1,4 +1,4 @@
-"""APEX Workers — OpenHands SDK execution, git isolation, model routing."""
+"""APEX Workers — LangChain agent execution, git isolation, model routing."""
 
 from big_brain.workers.git_isolation import (
     cleanup_worktree,
@@ -7,8 +7,8 @@ from big_brain.workers.git_isolation import (
     get_diff,
     merge_worktrees,
 )
-from big_brain.workers.openhands_worker import run_worker
-from big_brain.workers.routing import get_model_for_subtask, get_orchestrator_model, litellm_model
+from big_brain.workers.langchain_agent_worker import run_worker
+from big_brain.workers.routing import get_model_for_subtask, get_orchestrator_model
 
 __all__ = [
     "run_worker",
@@ -19,5 +19,4 @@ __all__ = [
     "get_changed_files",
     "get_model_for_subtask",
     "get_orchestrator_model",
-    "litellm_model",
 ]

@@ -74,6 +74,9 @@ htmlcov/
 # uv
 uv.lock
 
+# Worktrees
+.apex-worktree-*
+
 # Local files (not for git)
 CONTEXT.md
 MIGRATION_CHECKLIST.md

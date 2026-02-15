@@ -23,19 +23,6 @@ def get_orchestrator_model() -> str:
     return config.models.orchestrator
 
 
-def litellm_model(model: str) -> str:
-    """Add ``openrouter/`` prefix for LiteLLM calls.
-
-    LiteLLM uses the prefix to pick the right provider.  Without it,
-    ``anthropic/claude-*`` is interpreted as direct Anthropic API,
-    causing a double ``/v1/v1/`` in the URL when ``api_base`` points
-    to OpenRouter.
-    """
-    if model.startswith("openrouter/"):
-        return model
-    return f"openrouter/{model}"
-
-
 def get_model_for_subtask(subtask: SubTask) -> str:
     """Select model for a subtask.
 

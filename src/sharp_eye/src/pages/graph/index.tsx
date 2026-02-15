@@ -101,7 +101,7 @@ const GraphContent: React.FC = () => {
         activeKey={activeTab}
         onChange={setActiveTab}
         items={tabItems}
-        style={{ flex: 1, padding: "0 16px" }}
+        style={{ flex: 1, padding: "8px 16px 0 16px", margin: "-8px 0 0 0" }}
       />
       {runId && graphData?.status && graphData?.subtasks && graphData?.waves && (
         <ReviewPanel

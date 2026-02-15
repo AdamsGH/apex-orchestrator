@@ -102,11 +102,12 @@ def build_graph(checkpointer=None, *, dry_run: bool = False) -> StateGraph:
         _route_after_validate,
         {
             "commit": "commit",
+            "execute": "execute",
             "retry": "execute",
             "fail": END,
         }
     )
-    logger.debug("Added conditional edges from validate: commit→commit, retry→execute, fail→END")
+    logger.debug("Added conditional edges from validate: commit→commit, execute→execute, retry→execute, fail→END")
     
     # commit leads to end
     graph.add_edge("commit", END)
@@ -163,13 +164,13 @@ def _route_after_decompose(state: OrchestratorState) -> Literal["execute", "wait
         return "wait"
 
 
-def _route_after_validate(state: OrchestratorState) -> Literal["commit", "retry", "fail"]:
+def _route_after_validate(state: OrchestratorState) -> Literal["commit", "execute", "retry", "fail"]:
     """Route after validation based on validation results.
-    
+
     Args:
         state: Current orchestrator state with validation results
-        
+
     Returns:
-        Next node: 'commit' (success), 'retry' (recoverable error), 'fail' (fatal error)
+        Next node: 'commit' (success), 'execute' (pending waves), 'retry' (recoverable error), 'fail' (fatal error)
     """
     return should_retry(state)

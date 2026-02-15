@@ -11,8 +11,9 @@ authors = [
 
 dependencies = [
     # Orchestrator core
-    "langgraph>=0.4,<1.0",
-    "langchain-core>=0.3,<1.0",
+    "langgraph>=1.0,<2.0",
+    "langchain-core>=1.2.13,<2.0",
+    "langchain>=1.2.10,<2.0",
     "fastapi>=0.115,<1.0",
     "uvicorn>=0.34,<1.0",
     "pydantic>=2.0,<3.0",
@@ -21,13 +22,8 @@ dependencies = [
     "structlog>=24.0",
     "python-multipart",
 
-    # Worker execution (OpenHands SDK)
-    "openhands>=1.12,<2.0",
-    "openhands-sdk>=1.0,<2.0",
-    "openhands-aci>=0.3,<1.0",
-
-    # LLM abstraction & routing
-    "litellm>=1.50",
+    # LLM via ChatOpenAI (Bifrost/OpenRouter gateway)
+    "langchain-openai>=1.1.9,<2.0",
 
     # RAG & embeddings
     "qdrant-client>=1.12,<2.0",

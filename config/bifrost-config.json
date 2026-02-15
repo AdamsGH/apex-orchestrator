@@ -1,0 +1,33 @@
+{
+  "$schema": "https://www.getbifrost.ai/schema",
+  "client": {
+    "drop_excess_requests": false,
+    "enable_logging": true,
+    "enable_governance": false
+  },
+  "config_store": {
+    "enabled": false
+  },
+  "providers": {
+    "openrouter": {
+      "keys": [
+        {
+          "name": "openrouter-primary",
+          "value": "env.OPENROUTER_API_KEY",
+          "models": [
+            "anthropic/claude-opus-4-6",
+            "anthropic/claude-sonnet-4.5",
+            "anthropic/claude-sonnet-4-20250514",
+            "anthropic/claude-haiku-4.5",
+            "anthropic/claude-3-5-haiku-20241022",
+            "google/gemini-3-flash-preview",
+            "google/gemini-2.0-flash-exp",
+            "openai/gpt-4o",
+            "openai/gpt-4o-mini"
+          ],
+          "weight": 1.0
+        }
+      ]
+    }
+  }
+}

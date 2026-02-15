@@ -25,6 +25,11 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
     Returns:
         Partial state update with updated subtasks, status, and messages.
     """
+    # Check for cancellation first
+    if state.get("status") == TaskStatus.CANCELLED:
+        logger.info("Execute node: task cancelled, returning early")
+        return {"status": TaskStatus.CANCELLED, "messages": ["Task cancelled by user"]}
+
     waves = state.get("waves", [])
     subtasks = list(state.get("subtasks", []))
     results = state.get("results", {})
@@ -36,12 +41,22 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
             "messages": ["No subtasks to execute — skipping to validate"],
         }
 
-    # Find the current wave: first wave with at least one subtask without results
+    # Find the current wave: first wave with subtasks that need execution
+    retry_count = state.get("retry_count", 0)
+
+    # Determine which subtasks need execution:
+    # - No result yet (pending)
+    # - Result exists but success=False (failed, needs retry)
+    def needs_execution(subtask_id: int) -> bool:
+        if subtask_id not in results:
+            return True
+        return not results[subtask_id].get("success", False)
+
+    # Find first wave with subtasks that need execution
     current_wave_idx = None
     for idx, wave in enumerate(waves):
         for subtask_id in wave:
-            # Check if this subtask already has results (completed)
-            if subtask_id not in results:
+            if needs_execution(subtask_id):
                 current_wave_idx = idx
                 break
         if current_wave_idx is not None:
@@ -54,10 +69,10 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
             "messages": ["All waves completed — moving to validation"],
         }
 
-    # Filter current wave to only include subtasks without results
+    # Filter to only subtasks that need execution in this wave
     current_wave = [
         subtask_id for subtask_id in waves[current_wave_idx]
-        if subtask_id not in results
+        if needs_execution(subtask_id)
     ]
     wave_size = len(current_wave)
     logger.info("Executing wave %d/%d with %d subtasks", current_wave_idx + 1, len(waves), wave_size)
@@ -86,7 +101,6 @@ async def execute_node(state: OrchestratorState) -> dict[str, Any]:
     # Update subtasks in current wave to RUNNING status with worktree path
     # If this is a retry, add validation feedback to help workers fix issues
     validation_errors = state.get("validation_errors", [])
-    retry_count = state.get("retry_count", 0)
 
     updated_subtasks = []
     for subtask in subtasks:
@@ -146,10 +160,12 @@ def route_after_execute(state: OrchestratorState) -> list[Send]:
     for subtask in subtasks:
         if subtask["status"] == SubTaskStatus.RUNNING:
             sends.append(Send("worker", {"subtask": subtask}))
-            logger.debug("Dispatching worker for subtask %d", subtask["id"])
+            logger.info("Dispatching worker for subtask %d", subtask["id"])
 
     if not sends:
         # No running subtasks — send to validate directly
+        logger.warning("No running subtasks found, routing to validate")
         sends.append(Send("validate", state))
 
+    logger.info("route_after_execute: dispatching %d Send commands", len(sends))
     return sends

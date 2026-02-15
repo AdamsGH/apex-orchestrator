@@ -116,6 +116,11 @@ async def stream_task_events(run_id: str, request: Request) -> StreamingResponse
                                 "success": result["success"],
                                 "changed_files": result["changed_files"],
                                 "error": result["error"],
+                                "cost": result.get("cost", 0),
+                                "duration": result.get("duration", 0),
+                                "tokens_used": result.get("tokens_used", 0),
+                                "call_count": result.get("call_count", 0),
+                                "model": result.get("model", ""),
                             }
                         )
                         yield f"data: {json.dumps(event.model_dump())}\n\n"

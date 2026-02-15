@@ -217,6 +217,8 @@ async def get_graph_with_run(run_id: str, request: Request):
                         "metrics": {
                             "cost": result.get("cost", 0),
                             "duration": result.get("duration", 0),
+                            "tokens": result.get("tokens_used", 0),
+                            "model": result.get("model", ""),
                         },
                         "subtask": subtask_desc,
                     }

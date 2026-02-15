@@ -9,6 +9,7 @@
 # - 7351 → MCP Server (3000)
 # - 7352 → Orchestrator API (8585)
 # - 7353 → Orchestrator UI (5174)
+# - 7354 → Bifrost LLM Gateway (8080)
 
 services:
   qdrant:
@@ -63,6 +64,24 @@ services:
     networks:
       - orchestrator
 
+  bifrost:
+    image: maximhq/bifrost:latest
+    container_name: orchestrator-bifrost
+    ports:
+      - "${APEX_PORT_BIFROST:-7354}:8080"
+    volumes:
+      - ./config/bifrost-config.json:/app/data/config.json:ro
+    environment:
+      - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "busybox", "wget", "-q", "-O-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    networks:
+      - orchestrator
+
   orchestrator:
     build:
       context: .
@@ -85,8 +104,11 @@ services:
         condition: service_healthy
       mcp-server:
         condition: service_healthy
+      bifrost:
+        condition: service_healthy
     environment:
       - TZ=${TZ:-}
+      - BIFROST_URL=http://bifrost:8080/v1
       - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - MCP_SERVER_URL=http://mcp-server:3000

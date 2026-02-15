@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 from big_brain.config import config
@@ -35,24 +36,13 @@ async def run_worker(
     Returns:
         WorkerResult with success, changed_files, cost, tokens_used, duration.
     """
-    from openhands.sdk import LLM, Agent, Conversation, Tool, register_tool
+    from openhands.sdk import LLM, Agent, Conversation, Tool
     from openhands.tools.file_editor import FileEditorTool
     from openhands.tools.terminal import TerminalTool
 
-    # Lazy tool registration - only on first worker execution
-    global _TOOLS_REGISTERED
-    if not _TOOLS_REGISTERED:
-        logger.debug("Registering OpenHands tools...")
-        try:
-            register_tool("FileEditorTool", FileEditorTool)
-            register_tool("TerminalTool", TerminalTool)
-            _TOOLS_REGISTERED = True
-            logger.debug("✓ OpenHands tools registered")
-        except Exception as e:
-            logger.error("Failed to register OpenHands tools: %s", e, exc_info=True)
-            raise
-
     subtask_id = subtask["id"]
+
+    logger.debug("Preparing OpenHands tools for subtask %d", subtask_id)
     description = subtask["description"]
     files = subtask.get("files", [])
     read_files = subtask.get("read_files", [])
@@ -126,6 +116,10 @@ async def run_worker(
         # (agents need multiple iterations to call tools and process results)
         max_iter = max(config.worker.max_iteration, 15)
 
+        # Debug logging for workspace path
+        from pathlib import Path
+        logger.info("Creating Conversation with workspace=%s (exists=%s)", workspace, Path(workspace).exists())
+
         conversation = Conversation(
             agent=agent,
             workspace=workspace,
@@ -145,17 +139,16 @@ async def run_worker(
             subtask_id,
             config.worker.timeout,
         )
-        loop = asyncio.get_event_loop()
 
-        # Run OpenHands conversation and extract files from conversation object
+        # Run OpenHands conversation
         # Note: OpenHands SDK doesn't use litellm callbacks directly, so we extract metrics manually
+        # CRITICAL: Use shorter timeout (60s) for conversation execution because OpenHands SDK
+        # can hang indefinitely on LLM API calls. Better to fail fast and retry than wait 10+ mins.
+        conversation_timeout = min(float(config.worker.timeout), 60)  # Max 60 seconds
         try:
-            conversation, conversation_files = await asyncio.wait_for(
-                loop.run_in_executor(
-                    None,
-                    lambda: _run_conversation(conversation, task_prompt),
-                ),
-                timeout=float(config.worker.timeout),
+            conversation = await asyncio.wait_for(
+                asyncio.to_thread(_run_conversation, conversation, task_prompt),
+                timeout=conversation_timeout,
             )
         except asyncio.TimeoutError:
             duration = time.time() - start_time
@@ -186,30 +179,82 @@ async def run_worker(
         cost = metrics["total_cost"]
         call_count = metrics["call_count"]
 
+        # CRITICAL: Check if agent actually used any tools during execution
+        # If files were expected but agent didn't use tools, this is a failure
+        # that should trigger retry with stronger prompt
+        tool_usage = _check_tool_usage(conversation, subtask_id)
+        if not tool_usage["used_file_editor"] and files:
+            error_msg = (
+                f"Agent completed without using FileEditorTool. "
+                f"Expected to modify: {', '.join(files)}. "
+                f"The agent must actually CALL FileEditorTool to write files, "
+                f"not just describe changes. "
+                f"(Tool calls made: {tool_usage['tool_call_count']}, "
+                f"Messages: {tool_usage['message_count']})"
+            )
+            logger.error("Subtask %d: %s", subtask_id, error_msg)
+            logger.error("  Conversation had %d messages but no FileEditorTool calls", tool_usage['message_count'])
+            return WorkerResult(
+                subtask_id=subtask_id,
+                success=False,
+                changed_files=[],
+                error=error_msg,
+                tokens_used=tokens_used,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost=cost,
+                duration=duration,
+                model=model_id,
+                call_count=call_count,
+            )
+
+        # Debug: Log baseline state before file detection
+        logger.info("Subtask %d: Baseline state captured before worker: %d files", subtask_id, len(baseline_state))
+        if baseline_state:
+            logger.debug("  Baseline files: %s", list(baseline_state.keys())[:20])
+
         # Get changed files from git (workspace detection) with baseline diff
         # Pass baseline state to exclude pre-existing dirty files
-        git_files = await _detect_changed_files(workspace, baseline=baseline_state)
+        changed_files = await _detect_changed_files(workspace, baseline=baseline_state)
 
-        # Merge files from both sources (conversation object + git detection)
-        # Use set union to avoid duplicates
-        changed_files = list(set(conversation_files) | set(git_files))
-
-        # Log both sources and merged result
+        # Log file detection results
         logger.info("Subtask %d: File detection results:", subtask_id)
-        logger.info("  - Conversation API: %d files", len(conversation_files))
-        if conversation_files:
-            logger.debug("    Conversation files: %s", conversation_files[:10])
-        logger.info("  - Git detection: %d files", len(git_files))
-        if git_files:
-            logger.debug("    Git files: %s", git_files[:10])
-        logger.info("  - Merged (unique): %d files", len(changed_files))
+        logger.info("  - Git detection: %d files", len(changed_files))
         if changed_files:
-            logger.debug("    Merged files: %s", changed_files[:10])
+            logger.debug("    Git files: %s", changed_files[:10])
 
         # CRITICAL: If worker reports success but no files changed,
         # the agent likely described changes without using FileEditorTool.
         # Mark as FAILED so retry logic can re-attempt with stronger prompt.
         if not changed_files and files:
+            # Log workspace state for debugging
+            logger.error("Subtask %d: Agent did not modify expected files", subtask_id)
+            logger.error("  Expected files: %s", files)
+            logger.error("  Detected changes: %s", changed_files)
+            logger.error("  Baseline state: %d files captured", len(baseline_state))
+
+            try:
+                git_status_result = await asyncio.create_subprocess_exec(
+                    "git", "status", "--porcelain",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=workspace,
+                )
+                git_stdout, git_stderr = await git_status_result.communicate()
+                git_status_output = git_stdout.decode() if git_status_result.returncode == 0 else f"ERROR: {git_stderr.decode()}"
+                logger.error("  Git status output:\n%s", git_status_output)
+            except Exception as e:
+                logger.error("  Failed to get git status: %s", e)
+
+            try:
+                # Also check the actual files on disk
+                for expected_file in files[:5]:  # Check first 5
+                    expected_path = Path(workspace) / expected_file
+                    exists = expected_path.exists()
+                    logger.error("  File check: %s exists=%s", expected_file, exists)
+            except Exception as e:
+                logger.error("  Failed to check files: %s", e)
+
             error_msg = (
                 f"Agent completed without modifying any files. "
                 f"Expected changes to: {', '.join(files)}. "
@@ -294,12 +339,32 @@ def _build_task_prompt(
         Formatted prompt string with strict constraints.
     """
     # CRITICAL: Put tool usage instructions FIRST so the model sees them immediately
+    # Make them impossible to miss and follow with specific tool names
     parts = [
-        "🔧 CRITICAL TOOL USAGE REQUIREMENTS:",
-        "• You MUST use FileEditorTool to write/edit files",
-        "• Do NOT describe changes in text - actually implement them using FileEditorTool",
-        "• Use FileEditorTool for EVERY file modification",
-        "• Do NOT just explain what needs to be done - DO IT with FileEditorTool",
+        "═" * 80,
+        "🔧 CRITICAL TOOL USAGE REQUIREMENTS (YOU MUST FOLLOW THIS):",
+        "═" * 80,
+        "",
+        "RULE #1: You MUST USE FileEditorTool for ALL file modifications",
+        "         • create() method for new files",
+        "         • str_replace() or edit() method for modifying existing files",
+        "",
+        "RULE #2: DESCRIPTION ALONE IS NOT ENOUGH",
+        "         • Describing what you'll do is NOT the same as doing it",
+        "         • Text explanations WITHOUT tool calls = FAILURE",
+        "",
+        "RULE #3: EVERY file change MUST use FileEditorTool",
+        "         • No exceptions",
+        "         • No partial execution",
+        "         • All files must be modified with the tool",
+        "",
+        "RULE #4: If you can't modify a file with FileEditorTool, you've failed",
+        "         • Find a different approach",
+        "         • Use the tool, don't work around it",
+        "",
+        "════════════════════════════════════════════════════════════════════════════════",
+        "TASK DESCRIPTION:",
+        "════════════════════════════════════════════════════════════════════════════════",
         "",
         description,
     ]
@@ -310,10 +375,21 @@ def _build_task_prompt(
         has_no_files_error = any("without modifying" in str(err).lower() for err in validation_feedback)
 
         if has_no_files_error:
-            parts.append("\n🚨 CRITICAL: Your previous attempt FAILED because you did NOT use FileEditorTool.")
-            parts.append("You MUST call FileEditorTool.create() or FileEditorTool.edit() to write files.")
-            parts.append("Do NOT just describe changes — EXECUTE them with the tool.")
-            parts.append("\n⚠️ PREVIOUS ATTEMPT ERRORS:")
+            parts.append("\n" + "!" * 80)
+            parts.append("🚨 CRITICAL FAILURE FROM PREVIOUS ATTEMPT:")
+            parts.append("!" * 80)
+            parts.append("")
+            parts.append("Your PREVIOUS attempt FAILED because you did NOT use FileEditorTool.")
+            parts.append("")
+            parts.append("You MUST:")
+            parts.append("1. Actually CALL FileEditorTool.create() or FileEditorTool.str_replace()")
+            parts.append("2. NOT just describe what changes you'd make")
+            parts.append("3. Use the tool for EVERY file modification")
+            parts.append("")
+            parts.append("This is not optional. Without FileEditorTool calls, the task FAILS.")
+            parts.append("")
+            parts.append("ERRORS FROM PREVIOUS ATTEMPT:")
+            parts.append("-" * 80)
         else:
             parts.append("\n⚠️ PREVIOUS ATTEMPT FAILED - FIX THESE ISSUES:")
 
@@ -334,160 +410,161 @@ def _build_task_prompt(
     return "\n".join(parts)
 
 
-def _extract_conversation_files(conversation: Any) -> list[str]:
-    """Extract file changes from OpenHands Conversation object.
-    
-    Tries multiple APIs in order to extract file changes:
-    1. file_changes attribute
-    2. modified_files/created_files attributes
-    3. get_file_changes() method
-    4. export() method
-    
-    Args:
-        conversation: OpenHands Conversation object after run() completes
-        
-    Returns:
-        List of file paths that were changed (or empty list if extraction fails)
-    """
-    files = []
-    api_used = None
-    
-    # Strategy 1: Check file_changes attribute
-    if hasattr(conversation, 'file_changes'):
-        try:
-            file_changes = getattr(conversation, 'file_changes')
-            if file_changes:
-                # file_changes might be a dict, list, or other structure
-                if isinstance(file_changes, dict):
-                    files = list(file_changes.keys())
-                    api_used = "file_changes (dict)"
-                elif isinstance(file_changes, list):
-                    # List might contain file paths or file objects
-                    for item in file_changes:
-                        if isinstance(item, str):
-                            files.append(item)
-                        elif hasattr(item, 'path'):
-                            files.append(item.path)
-                        elif hasattr(item, 'file'):
-                            files.append(item.file)
-                    api_used = "file_changes (list)"
-                
-                if files:
-                    logger.info("Extracted %d files from conversation.file_changes", len(files))
-                    logger.debug("Files from file_changes: %s", files[:10])
-        except Exception as e:
-            logger.debug("Failed to extract from file_changes: %s", e)
-    
-    # Strategy 2: Check modified_files and created_files attributes
-    if not files:
-        try:
-            modified = []
-            created = []
-            
-            if hasattr(conversation, 'modified_files'):
-                modified_files = getattr(conversation, 'modified_files')
-                if isinstance(modified_files, list):
-                    modified = [f if isinstance(f, str) else getattr(f, 'path', str(f)) for f in modified_files]
-                elif isinstance(modified_files, dict):
-                    modified = list(modified_files.keys())
-            
-            if hasattr(conversation, 'created_files'):
-                created_files = getattr(conversation, 'created_files')
-                if isinstance(created_files, list):
-                    created = [f if isinstance(f, str) else getattr(f, 'path', str(f)) for f in created_files]
-                elif isinstance(created_files, dict):
-                    created = list(created_files.keys())
-            
-            files = list(set(modified + created))
-            if files:
-                api_used = "modified_files/created_files"
-                logger.info("Extracted %d files from conversation.modified_files/created_files", len(files))
-                logger.debug("Files from modified/created: %s", files[:10])
-        except Exception as e:
-            logger.debug("Failed to extract from modified_files/created_files: %s", e)
-    
-    # Strategy 3: Try get_file_changes() method
-    if not files and hasattr(conversation, 'get_file_changes'):
-        try:
-            method = getattr(conversation, 'get_file_changes')
-            if callable(method):
-                result = method()
-                if result:
-                    if isinstance(result, dict):
-                        files = list(result.keys())
-                    elif isinstance(result, list):
-                        files = [f if isinstance(f, str) else getattr(f, 'path', str(f)) for f in result]
-                    
-                    if files:
-                        api_used = "get_file_changes()"
-                        logger.info("Extracted %d files from conversation.get_file_changes()", len(files))
-                        logger.debug("Files from get_file_changes(): %s", files[:10])
-        except Exception as e:
-            logger.debug("Failed to call get_file_changes(): %s", e)
-    
-    # Strategy 4: Try export() method
-    if not files and hasattr(conversation, 'export'):
-        try:
-            method = getattr(conversation, 'export')
-            if callable(method):
-                result = method()
-                if result and isinstance(result, dict):
-                    # export() might return a dict with various data
-                    # Look for file-related keys
-                    for key in ['files', 'changed_files', 'modified_files', 'file_changes']:
-                        if key in result:
-                            file_data = result[key]
-                            if isinstance(file_data, list):
-                                files = [f if isinstance(f, str) else getattr(f, 'path', str(f)) for f in file_data]
-                            elif isinstance(file_data, dict):
-                                files = list(file_data.keys())
-                            
-                            if files:
-                                api_used = f"export()['{key}']"
-                                logger.info("Extracted %d files from conversation.export()['%s']", len(files), key)
-                                logger.debug("Files from export(): %s", files[:10])
-                                break
-        except Exception as e:
-            logger.debug("Failed to call export(): %s", e)
-    
-    # Log result
-    if files:
-        logger.info("Successfully extracted %d files using API: %s", len(files), api_used)
-    else:
-        logger.warning("No files extracted from conversation object (all APIs failed or returned empty)")
-    
-    return files
-
-
-def _run_conversation(conversation: Any, prompt: str) -> tuple[Any, list[str]]:
-    """Run an OpenHands conversation synchronously and extract file changes.
+def _run_conversation(conversation: Any, prompt: str) -> Any:
+    """Run an OpenHands conversation synchronously.
 
     Args:
         conversation: OpenHands Conversation object
         prompt: Task prompt to send
 
     Returns:
-        Tuple of (conversation object, list of changed file paths from conversation)
+        Conversation object after completion
     """
     logger.debug("Sending message to agent (%d chars)", len(prompt))
+    logger.debug("Agent workspace: %s", conversation.workspace)
+
+    # Log available tools in agent
+    if hasattr(conversation, 'agent') and hasattr(conversation.agent, 'tools'):
+        tools_available = [t.name if hasattr(t, 'name') else str(t) for t in conversation.agent.tools]
+        logger.info("Agent tools available: %s", tools_available)
+
     conversation.send_message(prompt)
 
     logger.debug("Running conversation...")
     conversation.run()
-    logger.debug("Conversation completed")
+    logger.info("Conversation completed")
 
-    # Extract file changes from conversation object
-    conversation_files = _extract_conversation_files(conversation)
-    logger.debug("Extracted %d files from conversation object", len(conversation_files))
+    # Log conversation history to understand what agent did
+    try:
+        if hasattr(conversation, 'messages'):
+            messages = conversation.messages
+            logger.info("Conversation history (%d messages):", len(messages))
+            for i, msg in enumerate(messages[-20:]):  # Last 20 messages
+                if hasattr(msg, 'role'):
+                    logger.info("  [%d] %s: %s", i, msg.role,
+                               getattr(msg, 'content', str(msg))[:500])
+        else:
+            logger.debug("Conversation object has no messages attribute")
 
-    return conversation, conversation_files
+        # Log tool calls if available
+        if hasattr(conversation, 'action_list'):
+            logger.info("Tool calls made: %d", len(conversation.action_list))
+            for i, action in enumerate(conversation.action_list[-10:]):  # Last 10 actions
+                logger.info("  [%d] %s", i, action)
+    except Exception as e:
+        logger.warning("Failed to log conversation history: %s", e)
+
+    return conversation
+
+
+def _check_tool_usage(conversation: Any, subtask_id: int) -> dict[str, Any]:
+    """Check if agent actually used FileEditorTool during execution.
+
+    Analyzes conversation history to detect whether FileEditorTool was called.
+    This prevents "agent completed without modifying files" errors caused by
+    agents that describe changes but don't actually execute them.
+
+    Args:
+        conversation: OpenHands Conversation object after execution
+        subtask_id: For logging
+
+    Returns:
+        Dict with keys:
+        - used_file_editor: bool (True if FileEditorTool was called)
+        - tool_call_count: int (total tool calls made)
+        - message_count: int (total messages in conversation)
+        - file_editor_calls: list (FileEditorTool call records)
+    """
+    result = {
+        "used_file_editor": False,
+        "tool_call_count": 0,
+        "message_count": 0,
+        "file_editor_calls": [],
+    }
+
+    try:
+        # Check action_list for tool calls
+        if hasattr(conversation, 'action_list') and conversation.action_list:
+            result["tool_call_count"] = len(conversation.action_list)
+            logger.info("Subtask %d: Checking tool usage - %d tool calls made", subtask_id, result["tool_call_count"])
+
+            # Look for FileEditorTool calls
+            for action in conversation.action_list:
+                action_str = str(action)
+                # Check various ways FileEditorTool might be represented
+                if any(marker in action_str for marker in [
+                    "FileEditorTool",
+                    "file_editor",
+                    "edit_tool",
+                    "write_file",
+                    "create_file"
+                ]):
+                    result["used_file_editor"] = True
+                    result["file_editor_calls"].append(action_str)
+                    logger.info("Subtask %d: Found FileEditorTool call: %s", subtask_id, action_str[:100])
+
+        # Count messages
+        if hasattr(conversation, 'messages'):
+            result["message_count"] = len(conversation.messages)
+            logger.info("Subtask %d: Conversation had %d messages", subtask_id, result["message_count"])
+
+        # If no tool calls but files exist in action_list attribute, log details
+        if result["tool_call_count"] == 0 and hasattr(conversation, 'action_list'):
+            logger.warning("Subtask %d: No tool calls detected despite conversation running", subtask_id)
+            if conversation.action_list:
+                logger.warning("  Action list contents (first 5): %s",
+                             str(conversation.action_list[:5])[:200])
+
+    except Exception as e:
+        logger.warning("Subtask %d: Failed to check tool usage: %s", subtask_id, e)
+        # On error, assume agent didn't use tools (conservative approach)
+        result["used_file_editor"] = False
+
+    return result
+
+
+def _get_model_pricing(model_id: str) -> dict[str, float]:
+    """Get input/output pricing for a model in USD per 1M tokens.
+
+    Args:
+        model_id: Model identifier (e.g., "anthropic/claude-haiku-4.5")
+
+    Returns:
+        Dict with "input" and "output" pricing per 1M tokens
+    """
+    # Remove openrouter/ prefix if present
+    model = model_id.replace("openrouter/", "").lower()
+
+    # Pricing table for common models (OpenRouter rates, May 2025)
+    # Format: model_pattern -> (input_price, output_price) per 1M tokens
+    pricing_table = {
+        # Claude models
+        "claude-haiku": {"input": 0.80, "output": 4.0},  # Haiku 4.5
+        "claude-opus": {"input": 15.0, "output": 75.0},  # Opus
+        "claude-sonnet": {"input": 3.0, "output": 15.0},  # Sonnet 4, 4.5
+        "claude-3-5": {"input": 3.0, "output": 15.0},    # Claude 3.5 Sonnet
+        # Gemini models
+        "gemini-2.5-pro": {"input": 2.0, "output": 10.0},
+        "gemini-pro": {"input": 0.5, "output": 1.5},
+        # DeepSeek models
+        "deepseek": {"input": 0.14, "output": 0.28},
+    }
+
+    # Find matching pricing
+    for pattern, prices in pricing_table.items():
+        if pattern in model:
+            logger.debug("Model pricing for '%s': input=%.2f, output=%.2f per 1M tokens", model, prices["input"], prices["output"])
+            return prices
+
+    # Default fallback: Claude Sonnet pricing
+    logger.warning("Unknown model '%s', using Claude Sonnet pricing fallback", model_id)
+    return {"input": 3.0, "output": 15.0}
 
 
 def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: int) -> dict[str, Any]:
     """Extract cost and usage metrics from OpenHands Conversation object.
 
-    OpenHands SDK doesn't use litellm callbacks directly, so we need to extract
-    metrics manually from the conversation object after it completes.
+    Uses the official OpenHands SDK conversation_stats API to extract metrics.
 
     Args:
         conversation: OpenHands Conversation object after run() completes
@@ -498,55 +575,53 @@ def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: 
         Dict with total_tokens, prompt_tokens, completion_tokens, total_cost, call_count
     """
     import litellm
+    from openhands.sdk import ConversationStats
 
     logger.debug("Subtask %d: Extracting metrics from conversation object", subtask_id)
 
-    # Try to extract metrics from conversation object
-    # Check common attribute names that OpenHands might use
+    # Primary strategy: Use official SDK API
+    try:
+        stats: ConversationStats = conversation.conversation_stats
+        metrics = stats.get_combined_metrics()
+
+        total_cost = metrics.accumulated_cost
+        # Extract token usage from metrics
+        prompt_tokens = sum(u.prompt_tokens for u in metrics.token_usages) if hasattr(metrics, 'token_usages') else 0
+        completion_tokens = sum(u.completion_tokens for u in metrics.token_usages) if hasattr(metrics, 'token_usages') else 0
+        total_tokens = prompt_tokens + completion_tokens
+        call_count = len(metrics.response_latencies) if hasattr(metrics, 'response_latencies') else 1
+
+        logger.info(
+            "Subtask %d: Extracted metrics from conversation_stats: tokens=%d [%d+%d], cost=$%.4f, calls=%d",
+            subtask_id, total_tokens, prompt_tokens, completion_tokens, total_cost, call_count
+        )
+
+        return {
+            "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_cost": total_cost,
+            "call_count": max(call_count, 1),
+        }
+    except Exception as e:
+        logger.warning(
+            "Subtask %d: Failed to extract metrics from conversation_stats API: %s. Falling back to estimation.",
+            subtask_id, e
+        )
+
+    # Fallback strategy: Estimate from conversation content
     total_tokens = 0
     prompt_tokens = 0
     completion_tokens = 0
     total_cost = 0.0
     call_count = 0
 
-    # Strategy 1: Check for metrics/usage attributes
-    for attr_name in ["metrics", "usage", "stats", "total_usage", "_usage"]:
-        if hasattr(conversation, attr_name):
-            metrics_obj = getattr(conversation, attr_name)
-            logger.debug("Subtask %d: Found attribute '%s': %s", subtask_id, attr_name, type(metrics_obj))
-
-            # Try to extract token counts
-            if hasattr(metrics_obj, "total_tokens"):
-                total_tokens = getattr(metrics_obj, "total_tokens", 0)
-            if hasattr(metrics_obj, "prompt_tokens"):
-                prompt_tokens = getattr(metrics_obj, "prompt_tokens", 0)
-            if hasattr(metrics_obj, "completion_tokens"):
-                completion_tokens = getattr(metrics_obj, "completion_tokens", 0)
-
-            # Try to extract cost
-            if hasattr(metrics_obj, "total_cost"):
-                total_cost = getattr(metrics_obj, "total_cost", 0.0)
-            elif hasattr(metrics_obj, "cost"):
-                total_cost = getattr(metrics_obj, "cost", 0.0)
-
-            # Try to extract call count
-            if hasattr(metrics_obj, "call_count"):
-                call_count = getattr(metrics_obj, "call_count", 0)
-            elif hasattr(metrics_obj, "num_calls"):
-                call_count = getattr(metrics_obj, "num_calls", 0)
-
-            if total_tokens > 0 or total_cost > 0:
-                logger.info(
-                    "Subtask %d: Extracted metrics from '%s': tokens=%d [%d+%d], cost=$%.4f, calls=%d",
-                    subtask_id, attr_name, total_tokens, prompt_tokens, completion_tokens, total_cost, call_count
-                )
-                break
-
-    # Strategy 2: Check conversation history for messages
-    if total_tokens == 0 and hasattr(conversation, "history"):
+    # Check conversation history for messages
+    if hasattr(conversation, "history"):
         history = getattr(conversation, "history", [])
         logger.debug("Subtask %d: Checking conversation history (%d messages)", subtask_id, len(history))
 
+        estimated_chars = 0
         for msg in history:
             # Try to extract usage from individual messages
             if hasattr(msg, "usage"):
@@ -555,49 +630,46 @@ def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: 
                     prompt_tokens += getattr(usage, "prompt_tokens", 0)
                     completion_tokens += getattr(usage, "completion_tokens", 0)
                     call_count += 1
+            
+            # Also count characters for estimation
+            if hasattr(msg, "content"):
+                content = getattr(msg, "content", "")
+                if isinstance(content, str):
+                    estimated_chars += len(content)
 
         total_tokens = prompt_tokens + completion_tokens
-        if total_tokens > 0:
+        
+        # If no usage data, estimate from content
+        if total_tokens == 0 and estimated_chars > 0:
+            total_tokens = estimated_chars // 4  # ~4 chars per token
+            prompt_tokens = int(total_tokens * 0.6)
+            completion_tokens = int(total_tokens * 0.4)
+            call_count = 1
+            logger.info(
+                "Subtask %d: Estimated metrics from content: tokens=%d [%d+%d] from %d chars",
+                subtask_id, total_tokens, prompt_tokens, completion_tokens, estimated_chars
+            )
+        elif total_tokens > 0:
             logger.info(
                 "Subtask %d: Extracted metrics from history: tokens=%d [%d+%d], calls=%d",
                 subtask_id, total_tokens, prompt_tokens, completion_tokens, call_count
             )
 
-    # Strategy 3: Fallback estimation if no metrics found
+    # Final fallback if still no data
     if total_tokens == 0:
         logger.warning(
-            "Subtask %d: No metrics found in conversation object, using fallback estimation",
+            "Subtask %d: No metrics found in conversation object, using minimal fallback estimation",
             subtask_id
         )
-
-        # Estimate based on conversation content
-        # Check for messages in conversation
-        estimated_chars = 0
-        if hasattr(conversation, "history"):
-            history = getattr(conversation, "history", [])
-            for msg in history:
-                if hasattr(msg, "content"):
-                    content = getattr(msg, "content", "")
-                    if isinstance(content, str):
-                        estimated_chars += len(content)
-
-        # Rough estimation: ~4 chars per token
-        total_tokens = estimated_chars // 4 if estimated_chars > 0 else 1000
-        # Assume 60/40 split for prompt/completion
-        prompt_tokens = int(total_tokens * 0.6)
-        completion_tokens = int(total_tokens * 0.4)
+        total_tokens = 500
+        prompt_tokens = 300
+        completion_tokens = 200
         call_count = 1
-
-        logger.info(
-            "Subtask %d: Estimated metrics from content: tokens=%d [%d+%d] from %d chars",
-            subtask_id, total_tokens, prompt_tokens, completion_tokens, estimated_chars
-        )
 
     # Calculate cost if not already available
     if total_cost == 0.0 and total_tokens > 0:
         try:
             # Use litellm to estimate cost based on model and token counts
-            # Create a mock response object for cost calculation
             class MockUsage:
                 def __init__(self, prompt_tokens: int, completion_tokens: int):
                     self.prompt_tokens = prompt_tokens
@@ -609,7 +681,6 @@ def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: 
                     self.model = model
                     self.usage = usage
 
-            # Remove openrouter/ prefix for cost calculation
             model_for_cost = model_id.replace("openrouter/", "")
             mock_response = MockResponse(model_for_cost, MockUsage(prompt_tokens, completion_tokens))
 
@@ -617,10 +688,9 @@ def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: 
             logger.info("Subtask %d: Calculated cost using litellm: $%.4f", subtask_id, total_cost)
         except Exception as e:
             logger.warning("Subtask %d: Failed to calculate cost: %s", subtask_id, e)
-            # Fallback: use rough pricing estimates
-            # Assume $3/1M input, $15/1M output for Claude Sonnet
-            total_cost = (prompt_tokens * 3.0 / 1_000_000) + (completion_tokens * 15.0 / 1_000_000)
-            logger.info("Subtask %d: Using fallback cost estimate: $%.4f", subtask_id, total_cost)
+            pricing = _get_model_pricing(model_id)
+            total_cost = (prompt_tokens * pricing["input"] / 1_000_000) + (completion_tokens * pricing["output"] / 1_000_000)
+            logger.info("Subtask %d: Using fallback cost estimate with %s pricing: $%.4f", subtask_id, model_id, total_cost)
 
     logger.info(
         "Subtask %d: Final metrics: tokens=%d [%d+%d], cost=$%.4f, calls=%d",
@@ -632,77 +702,78 @@ def _extract_conversation_metrics(conversation: Any, model_id: str, subtask_id: 
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_cost": total_cost,
-        "call_count": max(call_count, 1),  # Ensure at least 1 call
+        "call_count": max(call_count, 1),
     }
 
 
-async def _capture_baseline_state(workspace: str) -> set[str]:
-    """Capture baseline state of workspace before worker execution.
-    
-    This captures all currently dirty/changed files so we can later
-    determine which files were actually changed by the worker.
-    
+async def _capture_baseline_state(workspace: str) -> dict[str, str]:
+    """Capture baseline state (file hashes) of workspace before worker execution.
+
+    This captures file hashes of all currently dirty/changed files so we can later
+    determine which files were actually changed by the worker by comparing hashes.
+
     Args:
         workspace: Path to workspace directory.
-    
+
     Returns:
-        Set of file paths that are currently dirty/changed.
+        Dict mapping file paths to their git object hashes (hash = file content hash from git).
+        For files not in git index, uses file content sha256 hash.
     """
-    baseline = set()
-    
+    import hashlib
+    baseline: dict[str, str] = {}
+
     logger.debug("Capturing baseline state in workspace: %s", workspace)
-    
-    # Capture all dirty files using git status --porcelain
+
+    # Get hash of all currently tracked files using git ls-files with hash-object
+    # This shows us which files are different from HEAD
     proc = await asyncio.create_subprocess_exec(
-        "git", "status", "--porcelain",
+        "git", "diff-index", "-z", "--cached", "HEAD",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=workspace,
     )
     stdout, stderr = await proc.communicate()
     if proc.returncode == 0:
-        for line in stdout.decode().split("\n"):
-            if not line.strip():
+        # Parse diff-index output for staged changes
+        for entry in stdout.decode().split('\0'):
+            if not entry.strip():
                 continue
-            if len(line) >= 3:
-                filename = line[3:].strip()
-                # Handle renames: "R  old -> new" -> extract "new"
-                if " -> " in filename:
-                    filename = filename.split(" -> ")[1].strip()
-                if filename:
-                    baseline.add(filename)
+            # Format: ":oldmode newmode oldhash newhash status\tpath"
+            parts = entry.split('\t')
+            if len(parts) >= 2:
+                metadata = parts[0].split()
+                filepath = parts[1].strip()
+                if len(metadata) >= 4:
+                    # Use the new hash (after change)
+                    file_hash = metadata[3]
+                    baseline[filepath] = file_hash
     else:
-        logger.warning("Baseline capture: git status failed: %s", stderr.decode())
-    
-    # Also capture unstaged changes
+        logger.warning("Baseline capture: git diff-index failed: %s", stderr.decode())
+
+    # Also capture hashes of unstaged changes
     proc = await asyncio.create_subprocess_exec(
-        "git", "diff", "--name-only", "HEAD",
+        "git", "diff-index", "-z", "HEAD",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         cwd=workspace,
     )
     stdout, stderr = await proc.communicate()
     if proc.returncode == 0:
-        tracked = [f.strip() for f in stdout.decode().split("\n") if f.strip()]
-        baseline.update(tracked)
+        for entry in stdout.decode().split('\0'):
+            if not entry.strip():
+                continue
+            parts = entry.split('\t')
+            if len(parts) >= 2:
+                metadata = parts[0].split()
+                filepath = parts[1].strip()
+                if len(metadata) >= 4 and filepath not in baseline:
+                    # Use the working tree hash (what's currently on disk)
+                    file_hash = metadata[4] if len(metadata) > 4 else metadata[3]
+                    baseline[filepath] = file_hash
     else:
-        logger.warning("Baseline capture: git diff failed: %s", stderr.decode())
-    
-    # Capture staged files
-    proc = await asyncio.create_subprocess_exec(
-        "git", "diff", "--cached", "--name-only",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        cwd=workspace,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode == 0:
-        staged = [f.strip() for f in stdout.decode().split("\n") if f.strip()]
-        baseline.update(staged)
-    else:
-        logger.warning("Baseline capture: git diff --cached failed: %s", stderr.decode())
-    
-    # Capture untracked files
+        logger.warning("Baseline capture: git diff-index (unstaged) failed: %s", stderr.decode())
+
+    # Capture untracked files by computing their content hash directly
     proc = await asyncio.create_subprocess_exec(
         "git", "ls-files", "--others", "--exclude-standard",
         stdout=asyncio.subprocess.PIPE,
@@ -712,34 +783,46 @@ async def _capture_baseline_state(workspace: str) -> set[str]:
     stdout, stderr = await proc.communicate()
     if proc.returncode == 0:
         untracked = [f.strip() for f in stdout.decode().split("\n") if f.strip()]
-        baseline.update(untracked)
+        for untracked_file in untracked:
+            filepath = Path(workspace) / untracked_file
+            if filepath.exists() and filepath.is_file():
+                try:
+                    content = filepath.read_bytes()
+                    file_hash = hashlib.sha256(content).hexdigest()
+                    baseline[untracked_file] = file_hash
+                except Exception as e:
+                    logger.warning("Failed to hash untracked file %s: %s", untracked_file, e)
     else:
-        logger.warning("Baseline capture: git ls-files --others failed: %s", stderr.decode())
-    
-    logger.info("Baseline state captured: %d pre-existing dirty files", len(baseline))
+        logger.warning("Baseline capture: git ls-files failed: %s", stderr.decode())
+
+    logger.info("Baseline state captured: %d files with hashes", len(baseline))
     if baseline:
-        logger.debug("Baseline dirty files: %s", sorted(list(baseline))[:10])
-    
+        logger.debug("Baseline files (first 10): %s", list(baseline.keys())[:10])
+
     return baseline
 
 
-async def _detect_changed_files(workspace: str, baseline: set[str] | None = None) -> list[str]:
-    """Detect files changed in the workspace via git, excluding baseline dirty files.
+async def _detect_changed_files(workspace: str, baseline: dict[str, str] | None = None) -> list[str]:
+    """Detect files changed in the workspace via git, comparing against baseline hashes.
 
     Detects both modified tracked files and new untracked files.
     Filters out files in apex/ directory (orchestrator should not edit itself).
-    
-    When baseline is provided, only returns files that were NOT in the baseline,
-    i.e., files that were actually changed by the worker, not pre-existing dirty files.
-    
+
+    When baseline is provided, compares file hashes to detect actual content changes:
+    - Files modified from their baseline hash are returned
+    - Files with same hash as baseline are excluded (pre-existing, not changed by worker)
+    - New files not in baseline are returned (created by worker)
+
     Args:
         workspace: Path to workspace directory.
-        baseline: Set of files that were dirty before worker execution.
+        baseline: Dict mapping file paths to their content hashes BEFORE worker execution.
             If None, returns all changed files (legacy behavior).
-    
+
     Returns:
-        List of changed file paths (excluding baseline if provided).
+        List of changed file paths (files modified by worker, excluding pre-existing unchanged).
     """
+    import hashlib
+
     changed = set()
 
     logger.info("Detecting changed files in workspace: %s", workspace)
@@ -836,25 +919,56 @@ async def _detect_changed_files(workspace: str, baseline: set[str] | None = None
         logger.debug("Allowed files: %s", filtered[:10])
     if filtered:
         logger.debug("Changed files: %s", filtered[:10])  # Log first 10
-    
-    # Apply baseline diff if provided
+
+    # Apply baseline diff if provided (compare file hashes to detect actual changes)
     if baseline is not None:
-        # Only return files that are NOT in the baseline
-        # These are files that were changed by the worker
-        worker_changes = [f for f in filtered if f not in baseline]
-        pre_existing = [f for f in filtered if f in baseline]
-        
-        logger.info("Baseline diff analysis:")
+        worker_changes = []
+        unchanged_from_baseline = []
+
+        for filepath in filtered:
+            if filepath not in baseline:
+                # File not in baseline = new file created by worker
+                worker_changes.append(filepath)
+                logger.debug("New file (not in baseline): %s", filepath)
+            else:
+                # File in baseline: check if content actually changed
+                full_path = Path(workspace) / filepath
+                if not full_path.exists():
+                    # File was deleted - this is a change
+                    worker_changes.append(filepath)
+                    logger.debug("Deleted file (was in baseline): %s", filepath)
+                else:
+                    # Compare current hash with baseline hash
+                    try:
+                        current_content = full_path.read_bytes()
+                        current_hash = hashlib.sha256(current_content).hexdigest()
+                        baseline_hash = baseline[filepath]
+
+                        if current_hash != baseline_hash:
+                            # Content changed from baseline
+                            worker_changes.append(filepath)
+                            logger.debug("Modified file (hash changed): %s (was %s, now %s)",
+                                       filepath, baseline_hash[:8], current_hash[:8])
+                        else:
+                            # Content unchanged from baseline - pre-existing dirty file that worker didn't touch
+                            unchanged_from_baseline.append(filepath)
+                            logger.debug("Unchanged file (same hash as baseline): %s", filepath)
+                    except Exception as e:
+                        logger.warning("Failed to hash file %s for baseline comparison: %s", filepath, e)
+                        # On error, assume it was changed to be safe
+                        worker_changes.append(filepath)
+
+        logger.info("Baseline hash comparison:")
         logger.info("  - Total current dirty files: %d", len(filtered))
-        logger.info("  - Pre-existing dirty files: %d", len(pre_existing))
-        logger.info("  - Worker-introduced changes: %d", len(worker_changes))
-        
-        if pre_existing:
-            logger.debug("Pre-existing dirty files (excluded): %s", pre_existing[:10])
+        logger.info("  - Unchanged from baseline: %d", len(unchanged_from_baseline))
+        logger.info("  - Changed by worker (new + modified + deleted): %d", len(worker_changes))
+
+        if unchanged_from_baseline:
+            logger.debug("Pre-existing files (unchanged, excluded): %s", unchanged_from_baseline[:10])
         if worker_changes:
             logger.debug("Worker-introduced changes: %s", worker_changes[:10])
-        
+
         return worker_changes
-    
+
     # Legacy behavior: return all filtered files if no baseline
     return filtered

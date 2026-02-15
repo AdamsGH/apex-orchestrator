@@ -2,32 +2,25 @@
 
 The task decomposition process involves:
 1. Preparing input prompt with task description and gathered context
-2. Calling an LLM (via LiteLLM) to analyze the task and produce structured output
+2. Calling an LLM (via ChatOpenAI / Bifrost) to analyze the task and produce structured output
 3. Processing the LLM response to create subtasks with dependencies
 4. Organizing subtasks into execution waves (parallelizable groups)
 5. Converting the structured output into SubTask TypedDicts for workflow execution
-
-The process ensures complex tasks are broken down into manageable, ordered subtasks
-that can be optimally scheduled considering dependencies and parallelism.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
-import re
 import time
-from pathlib import Path
 from typing import Any
 
-import litellm
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
 from big_brain.config import config
 from big_brain.graph.state import OrchestratorState, PhaseMetrics, SubTask, SubTaskStatus, TaskStatus
-from big_brain.utils.cost_tracking import track_llm_cost
-from big_brain.workers.routing import get_orchestrator_model, litellm_model
+from big_brain.utils.llm import UsageTrackingCallback, create_llm, get_model_pricing
+from big_brain.workers.routing import get_orchestrator_model
 
 
 logger = logging.getLogger(__name__)
@@ -106,54 +99,57 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
 
         logger.debug(f"Formatted prompt length: {len(prompt)} characters")
 
-        # Call LLM via LiteLLM with JSON response format
+        # Call LLM via ChatOpenAI (routed through Bifrost/OpenRouter)
         if not config.models.api_key:
             raise ValueError("OPENROUTER_API_KEY environment variable not set")
 
-        model = litellm_model(get_orchestrator_model())
         model_name = get_orchestrator_model()
-        logger.debug("Calling LiteLLM model: %s", model)
+        logger.debug("Calling model: %s", model_name)
 
-        # Track LLM costs during decomposition
-        # Note: litellm.success_callback doesn't work with acompletion, so we extract metrics directly
-        llm_response = await litellm.acompletion(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            api_key=config.models.api_key,
-            api_base=config.models.base_url,
-            temperature=0,
-            timeout=config.decompose.timeout,
-            # response_format={"type": "json_object"},  # Disabled - causes 403 with Anthropic via OpenRouter
-            drop_params=True,  # Drop unsupported params instead of erroring
+        llm = create_llm(model=model_name, temperature=0, timeout=config.decompose.timeout)
+
+        # Use callback-based tracking (reliable with OpenRouter/Bifrost)
+        usage_tracker = UsageTrackingCallback()
+        llm_response = await llm.ainvoke(
+            [HumanMessage(content=prompt)],
+            config={"callbacks": [usage_tracker]},
         )
 
-        # Extract metrics directly from response (success_callback doesn't work with acompletion)
-        usage = llm_response.usage if hasattr(llm_response, 'usage') else None
-        if usage:
-            prompt_tokens = getattr(usage, 'prompt_tokens', 0)
-            completion_tokens = getattr(usage, 'completion_tokens', 0)
-            total_tokens = prompt_tokens + completion_tokens
+        # Extract metrics: try callback first, then usage_metadata fallback
+        cb_metrics = usage_tracker.get_metrics()
 
-            # Calculate cost
-            try:
-                cost = litellm.completion_cost(completion_response=llm_response)
-            except Exception:
-                cost = 0.0
-
-            metrics = {
-                "total_tokens": total_tokens,
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "total_cost": cost,
-                "call_count": 1,
-                "model_calls": {model_name: 1},
-            }
-            logger.info(f"Decompose metrics: tokens={total_tokens} [{prompt_tokens}+{completion_tokens}], cost=${cost:.4f}")
+        if cb_metrics["total_tokens"] > 0:
+            prompt_tokens = cb_metrics["prompt_tokens"]
+            completion_tokens = cb_metrics["completion_tokens"]
+            total_tokens = cb_metrics["total_tokens"]
         else:
-            logger.warning("No usage data in decompose response")
-            metrics = {"total_tokens": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_cost": 0.0, "call_count": 0, "model_calls": {}}
+            # Fallback: try usage_metadata from AIMessage
+            usage = getattr(llm_response, "usage_metadata", None)
+            if usage:
+                prompt_tokens = getattr(usage, "input_tokens", 0)
+                completion_tokens = getattr(usage, "output_tokens", 0)
+                total_tokens = prompt_tokens + completion_tokens
+            else:
+                logger.warning("No usage data in decompose response (callback and usage_metadata both empty)")
+                prompt_tokens = 0
+                completion_tokens = 0
+                total_tokens = 0
 
-        raw_content = llm_response.choices[0].message.content
+        # Calculate cost
+        pricing = get_model_pricing(model_name)
+        cost = (prompt_tokens * pricing["input"] + completion_tokens * pricing["output"]) / 1_000_000
+
+        metrics = {
+            "total_tokens": total_tokens,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_cost": cost,
+            "call_count": max(cb_metrics["call_count"], 1),
+            "model_calls": {model_name: 1},
+        }
+        logger.info(f"Decompose metrics: tokens={total_tokens} [{prompt_tokens}+{completion_tokens}], cost=${cost:.4f}")
+
+        raw_content = llm_response.content
 
         # Strip markdown code blocks and extract pure JSON
         # Handle cases like:

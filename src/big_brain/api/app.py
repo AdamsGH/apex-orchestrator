@@ -16,7 +16,6 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from big_brain.api.routes import database, docker, env, git, graph, logs, mcp, rag, runs, skills, stats, stream, tasks
 from big_brain.config import config
 from big_brain.graph.builder import build_graph
-from big_brain.utils.cost_tracking import register_litellm_callback
 from big_brain.workers.git_isolation import cleanup_all_worktrees
 
 # Configure logging
@@ -30,8 +29,7 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("openai").setLevel(logging.WARNING)
-logging.getLogger("litellm").setLevel(logging.WARNING)
-logging.getLogger("openhands").setLevel(logging.WARNING)
+logging.getLogger("langchain").setLevel(logging.WARNING)
 logging.getLogger("asyncio").setLevel(logging.WARNING)
 logging.getLogger("aiosqlite").setLevel(logging.WARNING)  # SQLite queries spam logs
 logging.getLogger("langgraph").setLevel(logging.INFO)     # LangGraph internals
@@ -74,10 +72,6 @@ async def lifespan(app: FastAPI):
 
     # Check git branch (protect master/main)
     _check_git_branch()
-
-    # Register LiteLLM callback for cost tracking
-    register_litellm_callback()
-    logger.info("LiteLLM cost tracking callback registered")
 
     # Initialize AsyncSqliteSaver for persistent checkpointing
     db_path = config.checkpointer_db_path
