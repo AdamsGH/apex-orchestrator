@@ -61,10 +61,12 @@ export const LogsPanel: React.FC<LogsPanelProps> = ({ runId }) => {
         transition: "height 0.3s ease",
         boxShadow: "0 -4px 12px rgba(0, 0, 0, 0.15)",
       }}
-      bodyStyle={{
-        padding: collapsed ? 12 : 16,
-        height: "100%",
-        overflow: "hidden",
+      styles={{
+        body: {
+          padding: collapsed ? 12 : 16,
+          height: "100%",
+          overflow: "hidden",
+        },
       }}
     >
       {/* Header */}

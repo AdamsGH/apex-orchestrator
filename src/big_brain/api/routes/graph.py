@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Request
 from big_brain.api.models import GraphResponse, GraphNode, GraphEdge
 from big_brain.graph.state import TaskStatus
+from big_brain.graph.layout import calculate_layout, LayoutNode, LayoutEdge, Position
 
 logger = logging.getLogger(__name__)
 
@@ -152,15 +153,48 @@ async def get_graph_with_run(run_id: str, request: Request):
 
             enriched_nodes.append(GraphNode(**node_dict))
 
-        # Add worker nodes if in executing phase
+        # Calculate layout for all nodes including workers
+        layout_nodes = []
+        layout_edges = list(GRAPH_EDGES)
+
+        # Add main pipeline nodes to layout calculation
+        for node in GRAPH_NODES:
+            layout_nodes.append(LayoutNode(node.id, width=120, height=80))
+
+        # Add worker nodes to layout if in executing phase
         edges = list(GRAPH_EDGES)
         if state.get("results"):
             results = state["results"]
-            subtasks = state.get("subtasks", [])
-            worker_y_start = 100
-            worker_x = 600  # Same X as executing node
+            for worker_id in results.keys():
+                layout_nodes.append(LayoutNode(f"worker-{worker_id}", width=140, height=80))
+                # Add edge from executing to worker
+                layout_edges.append(GraphEdge(source="executing", target=f"worker-{worker_id}"))
 
-            for idx, (worker_id, result) in enumerate(results.items()):
+        # Calculate positions using NetworkX hierarchical layout
+        positions = calculate_layout(
+            layout_nodes,
+            [LayoutEdge(e.source, e.target) for e in layout_edges],
+            direction="LR"
+        )
+
+        # Apply calculated positions to enriched nodes
+        for i, node in enumerate(enriched_nodes):
+            if node.id in positions:
+                pos = positions[node.id]
+                # Update position in the node dict
+                enriched_nodes[i] = GraphNode(
+                    id=node.id,
+                    label=node.label,
+                    position={"x": pos.x, "y": pos.y},
+                    data=node.data
+                )
+
+        # Add worker nodes with calculated positions
+        if state.get("results"):
+            results = state["results"]
+            subtasks = state.get("subtasks", [])
+
+            for worker_id, result in results.items():
                 # Get subtask description from subtasks list
                 subtask_id = result.get("subtask_id")
                 subtask_desc = ""
@@ -170,10 +204,13 @@ async def get_graph_with_run(run_id: str, request: Request):
                             subtask_desc = st.get("description", "")
                             break
 
+                # Get calculated position or use fallback
+                worker_position = positions.get(f"worker-{worker_id}", Position(600, 100))
+
                 worker_node = GraphNode(
                     id=f"worker-{worker_id}",
                     label=f"Worker {worker_id}",
-                    position={"x": worker_x, "y": worker_y_start + (idx * 80)},
+                    position={"x": worker_position.x, "y": worker_position.y},
                     data={
                         "status": "success" if result.get("success") else "failed",
                         "type": "worker",

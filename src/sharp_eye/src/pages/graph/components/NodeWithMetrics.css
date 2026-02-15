@@ -1,0 +1,63 @@
+.node-with-metrics {
+  padding: 12px;
+  border-radius: 8px;
+  background: #1f1f1f;
+  border: 2px solid #333;
+  min-width: 140px;
+  font-size: 12px;
+}
+
+.node-with-metrics.status-blue {
+  border-color: #1677ff;
+  background: rgba(22, 119, 255, 0.1);
+}
+
+.node-with-metrics.status-green {
+  border-color: #52c41a;
+  background: rgba(82, 196, 26, 0.1);
+}
+
+.node-with-metrics.status-red {
+  border-color: #ff4d4f;
+  background: rgba(255, 77, 79, 0.1);
+}
+
+.node-with-metrics.status-orange {
+  border-color: #fa8c16;
+  background: rgba(250, 140, 22, 0.1);
+}
+
+.node-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-weight: bold;
+}
+
+.node-label {
+  flex: 1;
+}
+
+.current-indicator {
+  color: #1677ff;
+  animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.metrics-container {
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 8px;
+}
+
+.metric-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #888;
+}

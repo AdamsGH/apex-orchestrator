@@ -42,6 +42,9 @@ dependencies = [
 
     # Docker logs access
     "aiodocker>=0.23,<1.0",
+
+    # Graph layout algorithms
+    "networkx>=3.0,<4.0",
 ]
 
 [project.optional-dependencies]

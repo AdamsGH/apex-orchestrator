@@ -1,23 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useCustom } from "@refinedev/core";
-import {
-  ReactFlow,
-  Background,
-  Controls,
-  MiniMap,
-  useNodesState,
-  useEdgesState,
-  ReactFlowProvider,
-  type Node,
-  type Edge,
-} from "@xyflow/react";
+import { Tabs } from "antd";
 import "@xyflow/react/dist/style.css";
 import "./graph.css";
-import { GraphNode } from "./nodes/GraphNode";
-import { GraphControls } from "./GraphControls";
 import { ReviewPanel } from "./editor/ReviewPanel";
 import { LogsPanel } from "./LogsPanel";
+import { PipelineView } from "./views/PipelineView";
+import { TimelineView } from "./views/TimelineView";
+import { WaveStructureView } from "./views/WaveStructureView";
+import { MetricsPanel } from "./views/MetricsPanel";
 
 interface GraphData {
   nodes: {
@@ -38,11 +30,10 @@ interface GraphData {
   waves?: number[][];
 }
 
-const nodeTypes = { graphNode: GraphNode };
-
 const GraphContent: React.FC = () => {
   const { runId } = useParams<{ runId: string }>();
   const [isEditing, setIsEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState("pipeline");
 
   const url = runId ? `/api/graph/${runId}` : "/api/graph";
 
@@ -64,45 +55,34 @@ const GraphContent: React.FC = () => {
 
   const graphData = data?.data;
 
-  const initialNodes: Node[] = useMemo(() => {
-    if (!graphData?.nodes) return [];
-    return graphData.nodes.map((n) => ({
-      id: n.id,
-      type: "graphNode",
-      position: n.position,
-      data: {
-        label: n.label,
-        isCurrent: n.id === graphData.current_node,
-        ...n.data,
-      },
-    }));
-  }, [graphData]);
-
-  const initialEdges: Edge[] = useMemo(() => {
-    if (!graphData?.edges) return [];
-    return graphData.edges.map((e, i) => ({
-      id: `e-${i}`,
-      source: e.source,
-      target: e.target,
-      label: e.label ?? undefined,
-      animated: graphData.current_node
-        ? e.source === graphData.current_node
-        : false,
-      style: { stroke: "#555" },
-    }));
-  }, [graphData]);
-
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
-
-  useEffect(() => {
-    setNodes(initialNodes);
-    setEdges(initialEdges);
-  }, [initialNodes, initialEdges, setNodes, setEdges]);
-
   if (isLoading) {
     return <div style={{ padding: 24 }}>Loading graph...</div>;
   }
+
+  const tabItems = [
+    {
+      key: "pipeline",
+      label: "Pipeline",
+      children: graphData && <PipelineView data={graphData} runId={runId} />,
+    },
+    {
+      key: "timeline",
+      label: "Timeline",
+      children: graphData && <TimelineView data={graphData} runId={runId} />,
+    },
+    {
+      key: "waves",
+      label: "Waves",
+      children: graphData && (
+        <WaveStructureView data={graphData} runId={runId} />
+      ),
+    },
+    {
+      key: "metrics",
+      label: "Metrics",
+      children: graphData && <MetricsPanel data={graphData} runId={runId} />,
+    },
+  ];
 
   return (
     <div
@@ -113,52 +93,30 @@ const GraphContent: React.FC = () => {
         right: 0,
         bottom: 0,
         zIndex: 1,
+        display: "flex",
+        flexDirection: "column",
       }}
     >
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.3 }}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background />
-        <Controls style={{ bottom: 16, left: 16 }} />
-        <MiniMap
-          nodeColor={(node) =>
-            node.data?.isCurrent ? "#1677ff" : "#333"
-          }
-          style={{ background: "#1a1a1a", bottom: 16, right: 16 }}
-          position="bottom-right"
-        />
-        <GraphControls
-          nodeCount={nodes.length}
-          edgeCount={edges.length}
+      <Tabs
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={tabItems}
+        style={{ flex: 1, padding: "0 16px" }}
+      />
+      {runId && graphData?.status && graphData?.subtasks && graphData?.waves && (
+        <ReviewPanel
           runId={runId}
-          currentNode={graphData?.current_node}
+          status={graphData.status}
+          subtasks={graphData.subtasks}
+          waves={graphData.waves}
+          onEditingChange={setIsEditing}
         />
-        {runId && graphData?.status && graphData?.subtasks && graphData?.waves && (
-          <ReviewPanel
-            runId={runId}
-            status={graphData.status}
-            subtasks={graphData.subtasks}
-            waves={graphData.waves}
-            onEditingChange={setIsEditing}
-          />
-        )}
-      </ReactFlow>
+      )}
       {runId && <LogsPanel runId={runId} />}
     </div>
   );
 };
 
 export const GraphPage: React.FC = () => {
-  return (
-    <ReactFlowProvider>
-      <GraphContent />
-    </ReactFlowProvider>
-  );
+  return <GraphContent />;
 };
