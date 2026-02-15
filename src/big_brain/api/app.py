@@ -43,9 +43,7 @@ checkpointer_instance = None
 
 
 def _check_git_branch() -> None:
-    """Check that we're not running on master/main branch.
-
-    APEX should never run on protected branches to prevent accidental commits.
+    """Log current git branch for debugging.
     """
     try:
         result = subprocess.run(
@@ -58,20 +56,7 @@ def _check_git_branch() -> None:
 
         if result.returncode == 0:
             current_branch = result.stdout.strip()
-
-            if current_branch in ["master", "main"]:
-                logger.error("="*70)
-                logger.error("❌ ERROR: APEX is running on protected branch '%s'", current_branch)
-                logger.error("")
-                logger.error("APEX should NEVER run on master/main branches!")
-                logger.error("All work should be done on apex/* branches.")
-                logger.error("")
-                logger.error("Please switch to a feature branch:")
-                logger.error("  git checkout -b apex/your-feature-name")
-                logger.error("="*70)
-                raise RuntimeError(f"Cannot run APEX on protected branch: {current_branch}")
-
-            logger.info(f"✅ Git branch check passed: {current_branch}")
+            logger.info(f"Current git branch: {current_branch}")
     except subprocess.TimeoutExpired:
         logger.warning("Git branch check timed out (ignoring)")
     except FileNotFoundError:

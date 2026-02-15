@@ -20,12 +20,10 @@ DEFAULT_VECTOR_SIZE = 384
 # Collection names
 COLLECTION_CODE = "code"
 COLLECTION_DOCS = "docs"
-COLLECTION_HISTORY = "history"
 
 ALL_COLLECTIONS = {
     COLLECTION_CODE: "Source code chunks",
     COLLECTION_DOCS: "Documentation chunks",
-    COLLECTION_HISTORY: "Task execution history",
 }
 
 
@@ -85,7 +83,7 @@ class QdrantRAG:
     async def ensure_collections(self) -> None:
         """Ensure required collections exist with proper config.
 
-        Creates collections for code, docs, and history if they don't exist.
+        Creates collections for code and docs if they don't exist.
         Uses cosine distance which works well with sentence-transformers.
         """
         client = await self._get_client()
@@ -199,3 +197,63 @@ class QdrantRAG:
         """
         query_vector = embed_fn(query)
         return await self.search(query_vector, collection, limit)
+
+    async def get_collection_stats(self, collection: str) -> dict[str, Any]:
+        """Get detailed statistics for a collection by scanning all points.
+
+        Args:
+            collection: Name of the collection.
+
+        Returns:
+            Dict with distribution, total_chars, avg_chunk_size, language counts.
+        """
+        client = await self._get_client()
+
+        language_counts: dict[str, int] = {}
+        total_chars = 0
+        chunk_sizes: list[int] = []
+        next_offset: int | None = None
+
+        try:
+            # Use scroll API to efficiently get all points
+            while True:
+                points, next_offset = await client.scroll(
+                    collection_name=collection,
+                    limit=1000,
+                    offset=next_offset,
+                )
+
+                if not points:
+                    break
+
+                for point in points:
+                    if point.payload:
+                        language = point.payload.get("language", "unknown")
+                        language_counts[language] = language_counts.get(language, 0) + 1
+
+                        # Calculate character count and chunk size
+                        text = point.payload.get("text", "")
+                        if text:
+                            char_count = len(text)
+                            total_chars += char_count
+                            chunk_sizes.append(char_count)
+
+                # Check if there are more pages
+                if next_offset is None:
+                    break
+
+        except Exception as e:
+            logger.warning(f"Error scanning collection {collection}: {e}")
+
+        avg_chunk_size = (
+            sum(chunk_sizes) // len(chunk_sizes)
+            if chunk_sizes
+            else 0
+        )
+
+        return {
+            "language_counts": language_counts,
+            "total_chars": total_chars,
+            "avg_chunk_size": avg_chunk_size,
+            "total_points": sum(language_counts.values()),
+        }

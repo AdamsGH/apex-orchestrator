@@ -63,6 +63,15 @@ export const dataProvider: DataProvider = {
     }
     const res = await fetch(url, options);
     const data = await res.json();
+
+    // Handle error status codes
+    if (!res.ok) {
+      const error = new Error(data?.detail || `HTTP ${res.status}`);
+      (error as any).response = { data };
+      (error as any).status = res.status;
+      throw error;
+    }
+
     return { data };
   },
 };

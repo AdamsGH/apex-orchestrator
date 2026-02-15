@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCustomMutation } from "@refinedev/core";
 import { Table, Tag, Space, Button, Drawer, Typography, Empty, Popconfirm, App } from "antd";
-import { FileOutlined, EyeOutlined, UndoOutlined } from "@ant-design/icons";
+import { FileOutlined, EyeOutlined, UndoOutlined, SaveOutlined, InboxOutlined } from "@ant-design/icons";
 import { GitDiffViewer } from "./GitDiffViewer";
 
 const { Text } = Typography;
@@ -27,6 +27,7 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const { mutate: revertFile, isLoading: isReverting } = useCustomMutation();
+  const { mutate: stashFile, isLoading: isStashing } = useCustomMutation();
 
   const handleViewDiff = (filePath: string) => {
     setSelectedFile(filePath);
@@ -52,6 +53,67 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
       }
     );
   };
+
+  // Filter files to exclude apex/ submodule
+  const getNonApexFiles = (files: GitFileChange[]) => {
+    return files.filter(f => !f.path.startsWith("apex/"));
+  };
+
+  const handleStashFile = (filePath: string) => {
+    stashFile(
+      {
+        url: `/api/git/stash/push?message=${encodeURIComponent(`Stash: ${filePath}`)}`,
+        method: "post",
+        values: {},
+      },
+      {
+        onSuccess: () => {
+          message.success(`Stashed: ${filePath}`);
+          window.dispatchEvent(new Event("git-status-changed"));
+        },
+        onError: (error: any) => {
+          const errorMsg =
+            error?.response?.data?.detail ||
+            error?.detail ||
+            error?.message ||
+            "Failed to stash file";
+          message.error(errorMsg);
+        },
+      }
+    );
+  };
+
+  const handleStashAll = () => {
+    const nonApexFiles = getNonApexFiles(status?.changed_files || []);
+    if (nonApexFiles.length === 0) return;
+
+    const fileCount = nonApexFiles.length;
+    stashFile(
+      {
+        url: `/api/git/stash/push?message=${encodeURIComponent(`Stash: ${fileCount} files`)}`,
+        method: "post",
+        values: {},
+      },
+      {
+        onSuccess: () => {
+          message.success(`Stashed ${fileCount} files successfully`);
+          window.dispatchEvent(new Event("git-status-changed"));
+        },
+        onError: (error: any) => {
+          const errorMsg =
+            error?.response?.data?.detail ||
+            error?.detail ||
+            error?.message ||
+            "Failed to stash files";
+          message.error(errorMsg);
+        },
+      }
+    );
+  };
+
+  const isApexFile = (filePath: string) => filePath.startsWith("apex/");
+  const nonApexFiles = getNonApexFiles(status?.changed_files || []);
+  const hasNonApexChanges = nonApexFiles.length > 0;
 
   const columns = [
     {
@@ -99,7 +161,7 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
     {
       title: "Actions",
       key: "actions",
-      width: 180,
+      width: 240,
       render: (_: any, record: GitFileChange) => (
         <Space>
           <Button
@@ -109,6 +171,15 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
             disabled={record.binary}
           >
             Diff
+          </Button>
+          <Button
+            size="small"
+            icon={<SaveOutlined />}
+            onClick={() => handleStashFile(record.path)}
+            disabled={isApexFile(record.path)}
+            title={isApexFile(record.path) ? "Cannot stash submodule files" : "Stash this file temporarily"}
+          >
+            Stash
           </Button>
           <Popconfirm
             title="Revert file changes?"
@@ -134,17 +205,29 @@ export const GitStatusPanel: React.FC<Props> = ({ status, isLoading }) => {
 
   return (
     <>
-      <Table
-        dataSource={status?.changed_files || []}
-        columns={columns}
-        rowKey="path"
-        loading={isLoading}
-        pagination={false}
-        size="small"
-        locale={{
-          emptyText: <Empty description="No changes detected" />,
-        }}
-      />
+      <Space style={{ marginBottom: 16, width: "100%" }} direction="vertical" size="middle">
+        <Button
+          type="primary"
+          icon={<InboxOutlined />}
+          onClick={handleStashAll}
+          disabled={!hasNonApexChanges}
+          loading={isStashing}
+          title={!hasNonApexChanges ? "All changes are in submodule (apex/)" : undefined}
+        >
+          Stash All Changes
+        </Button>
+        <Table
+          dataSource={status?.changed_files || []}
+          columns={columns}
+          rowKey="path"
+          loading={isLoading}
+          pagination={false}
+          size="small"
+          locale={{
+            emptyText: <Empty description="No changes detected" />,
+          }}
+        />
+      </Space>
 
       <Drawer
         title={`Diff: ${selectedFile}`}

@@ -58,7 +58,6 @@ class CodebaseIndexer:
             'htmlcov',
             '.tox',
             'egg-info',
-            '.history',
             '.trash',
             '.kilocode',
             '.goose',

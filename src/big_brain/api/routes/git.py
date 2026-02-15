@@ -525,7 +525,7 @@ async def get_branch_diff(branch: str, base_branch: str = "master"):
 
 
 @router.delete("/branches/{branch_name:path}")
-async def delete_branch(branch_name: str, force: bool = False):
+async def delete_branch(branch_name: str, force: bool = Query(False, description="Force delete unmerged branch")):
     """Delete a git branch.
 
     Args:
@@ -558,6 +558,9 @@ async def delete_branch(branch_name: str, force: bool = False):
             cwd=workspace
         )
         if rc != 0:
+            # Client error (not merged, doesn't exist) = 400, server error = 500
+            if "not fully merged" in stderr or "not found" in stderr or "delete branch" in stderr.lower():
+                raise HTTPException(400, f"Failed to delete branch: {stderr}")
             raise HTTPException(500, f"Failed to delete branch: {stderr}")
 
         return {"message": f"Branch '{branch_name}' deleted successfully", "output": output}

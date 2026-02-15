@@ -30,7 +30,7 @@ interface GitFileChange {
 }
 
 export const GitBranchesPanel: React.FC = () => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [selectedBranch, setSelectedBranch] = useState<string | null>(null);
   const [changesModalOpen, setChangesModalOpen] = useState(false);
 
@@ -60,20 +60,53 @@ export const GitBranchesPanel: React.FC = () => {
     setChangesModalOpen(true);
   };
 
-  const handleDeleteBranch = (branchName: string) => {
+  const handleDeleteBranch = (branchName: string, force: boolean = false) => {
     deleteBranch(
       {
-        url: `/api/git/branches/${branchName}`,
+        url: `/api/git/branches/${branchName}${force ? "?force=true" : ""}`,
         method: "delete",
         values: {},
       },
       {
-        onSuccess: () => {
-          message.success(`Branch "${branchName}" deleted successfully`);
-          refetch();
+        onSuccess: (data: any) => {
+          // Check if response contains an error detail
+          if (data?.detail && data.detail.includes("not fully merged")) {
+            modal.confirm({
+              title: "Branch not fully merged",
+              content: `Branch "${branchName}" has not been merged. Force delete?`,
+              okText: "Force Delete",
+              cancelText: "Cancel",
+              okButtonProps: { danger: true },
+              onOk() {
+                handleDeleteBranch(branchName, true);
+              },
+            });
+          } else {
+            message.success(`Branch "${branchName}" deleted successfully`);
+            refetch();
+          }
         },
         onError: (error: any) => {
-          message.error(error?.message || "Failed to delete branch");
+          const errorMsg =
+            error?.response?.data?.detail ||
+            error?.message ||
+            "Failed to delete branch";
+
+          // If it's a merge conflict, offer force delete
+          if (errorMsg.includes("not fully merged")) {
+            modal.confirm({
+              title: "Branch not fully merged",
+              content: `Branch "${branchName}" has not been merged. Force delete?`,
+              okText: "Force Delete",
+              cancelText: "Cancel",
+              okButtonProps: { danger: true },
+              onOk() {
+                handleDeleteBranch(branchName, true);
+              },
+            });
+          } else {
+            message.error(errorMsg);
+          }
         },
       }
     );
