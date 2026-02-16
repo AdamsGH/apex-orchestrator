@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from big_brain.api.routes import database, docker, env, git, graph, logs, mcp, rag, runs, skills, stats, stream, tasks
+from big_brain.api.routes import cache, database, docker, env, git, graph, logs, mcp, rag, runs, skills, stats, stream, tasks
 from big_brain.config import config
 from big_brain.graph.builder import build_graph
 from big_brain.workers.git_isolation import cleanup_all_worktrees
@@ -87,6 +87,37 @@ async def lifespan(app: FastAPI):
         app.state.tasks = {}  # Initialize tasks dict for tracking running tasks
         logger.info("LangGraph compiled and ready with persistent checkpointing")
 
+        # Initialize LiteLLM semantic cache (Qdrant backend)
+        if config.cache.enabled:
+            try:
+                import litellm
+                from litellm.caching import Cache
+                litellm.cache = Cache(
+                    type="qdrant-semantic",
+                    qdrant_api_base=config.qdrant_url.replace(":6333", ":6334"),
+                    collection_name=config.cache.collection_name,
+                    similarity_threshold=config.cache.similarity_threshold,
+                )
+                litellm.enable_cache()
+                logger.info(
+                    "LiteLLM Qdrant semantic cache enabled (collection=%s, threshold=%.2f)",
+                    config.cache.collection_name,
+                    config.cache.similarity_threshold,
+                )
+            except Exception as e:
+                logger.warning("Failed to initialize LiteLLM cache: %s", e)
+
+        # Initialize Langfuse observability (optional — only if keys are set)
+        if os.getenv("LANGFUSE_PUBLIC_KEY"):
+            try:
+                import litellm
+                litellm.callbacks = ["langfuse_otel"]
+                logger.info("Langfuse OTEL observability enabled")
+            except Exception as e:
+                logger.warning("Failed to initialize Langfuse OTEL: %s", e)
+        else:
+            logger.info("Langfuse not configured (set LANGFUSE_PUBLIC_KEY to enable)")
+
         # Cleanup stale worktrees from previous runs
         try:
             await cleanup_all_worktrees(config.workspace_root)
@@ -145,6 +176,7 @@ app.include_router(stream.router)
 app.include_router(rag.router)
 app.include_router(logs.router)
 app.include_router(mcp.router)
+app.include_router(cache.router)
 
 
 @app.exception_handler(RequestValidationError)

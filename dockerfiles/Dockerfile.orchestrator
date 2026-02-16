@@ -17,7 +17,7 @@ COPY src/big_brain /tmp/src/big_brain
 
 # Install dependencies using UV (much faster than pip)
 # --system: install to system Python instead of venv
-RUN uv pip install --system --no-cache -e /tmp
+RUN uv pip install --system --no-cache -e "/tmp[observability]"
 
 # Stage 2: Runtime
 FROM python:3.12-slim

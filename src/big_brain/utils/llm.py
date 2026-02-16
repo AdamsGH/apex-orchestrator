@@ -1,13 +1,14 @@
-"""Shared LLM factory — creates ChatOpenAI instances configured for Bifrost/OpenRouter."""
+"""Shared LLM factory — creates ChatLiteLLM instances for multi-provider routing."""
 
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
-from langchain_openai import ChatOpenAI
+from langchain_litellm import ChatLiteLLM
 
 from big_brain.config import config
 
@@ -22,8 +23,8 @@ logger = logging.getLogger(__name__)
 class UsageTrackingCallback(BaseCallbackHandler):
     """Track token usage across multiple LLM calls via LangChain callbacks.
 
-    Works with OpenRouter/Bifrost where response_metadata may not contain usage.
-    This callback captures usage from LLMResult.llm_output which ChatOpenAI populates
+    Works with any provider routed through LiteLLM.
+    This callback captures usage from LLMResult.llm_output which ChatLiteLLM populates
     from the raw API response.
     """
 
@@ -38,7 +39,7 @@ class UsageTrackingCallback(BaseCallbackHandler):
         """Called when LLM call completes. Extract usage from response."""
         self._call_count += 1
 
-        # Try llm_output.token_usage (ChatOpenAI standard path)
+        # Try llm_output.token_usage (standard path)
         if response.llm_output:
             usage = response.llm_output.get("token_usage", {})
             if usage and usage.get("total_tokens", 0) > 0:
@@ -115,66 +116,76 @@ class UsageTrackingCallback(BaseCallbackHandler):
         }
 
 
+def _get_langfuse_callbacks() -> list[BaseCallbackHandler]:
+    """Get Langfuse LangChain callback if configured. Returns empty list if not."""
+    if not os.getenv("LANGFUSE_PUBLIC_KEY"):
+        return []
+    try:
+        from langfuse.callback import CallbackHandler as LangfuseCallbackHandler
+        return [LangfuseCallbackHandler()]
+    except ImportError:
+        logger.debug("langfuse not installed, skipping Langfuse callback")
+        return []
+
+
 def create_llm(
     model: str,
     temperature: float = 0,
     max_tokens: int | None = None,
     timeout: int | None = None,
-) -> ChatOpenAI:
-    """Create a ChatOpenAI instance configured for Bifrost/OpenRouter.
+) -> ChatLiteLLM:
+    """Create a ChatLiteLLM instance with multi-provider routing.
+
+    LiteLLM routes by model prefix:
+      - "openrouter/anthropic/claude-sonnet-4.5" → OpenRouter
+      - "anthropic/claude-sonnet-4.5" → Anthropic direct
+      - "openai/gpt-4o" → OpenAI direct
+
+    API keys are read from env vars automatically by LiteLLM:
+      - OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.
 
     Args:
-        model: Full model ID (e.g., "openrouter/anthropic/claude-sonnet-4.5")
+        model: Full model ID with provider prefix
         temperature: Sampling temperature
         max_tokens: Max output tokens (None = model default)
         timeout: Request timeout in seconds
 
     Returns:
-        Configured ChatOpenAI instance
+        Configured ChatLiteLLM instance
     """
-    kwargs: dict = {
+    kwargs: dict[str, Any] = {
         "model": model,
-        "api_key": config.models.api_key,
-        "base_url": config.models.base_url,
         "temperature": temperature,
-        # Include usage metadata in streaming responses
-        "stream_usage": True,
-        # Extra headers for OpenRouter to include usage
-        "default_headers": {
-            "HTTP-Referer": "https://apex.local",
-            "X-Title": "APEX Orchestrator",
-        },
     }
     if max_tokens is not None:
         kwargs["max_tokens"] = max_tokens
     if timeout is not None:
         kwargs["timeout"] = timeout
-    return ChatOpenAI(**kwargs)
+    return ChatLiteLLM(**kwargs)
 
 
 def get_model_pricing(model_id: str) -> dict[str, float]:
     """Get model pricing (per 1M tokens).
 
     Args:
-        model_id: OpenRouter model identifier
+        model_id: Model identifier (with provider prefix)
 
     Returns:
         Dict with "input" and "output" prices per 1M tokens
     """
-    # Pricing per 1M tokens — keys match Bifrost/OpenRouter model IDs
     pricing_map: dict[str, dict[str, float]] = {
-        # Anthropic via Bifrost (openrouter/provider/model format)
+        # Anthropic via OpenRouter
         "openrouter/anthropic/claude-opus-4-6": {"input": 15.0, "output": 75.0},
         "openrouter/anthropic/claude-sonnet-4.5": {"input": 3.0, "output": 15.0},
         "openrouter/anthropic/claude-sonnet-4-20250514": {"input": 3.0, "output": 15.0},
         "openrouter/anthropic/claude-haiku-4.5": {"input": 0.8, "output": 4.0},
         "openrouter/anthropic/claude-3-5-haiku-20241022": {"input": 0.8, "output": 4.0},
-        # Google via Bifrost
+        # Google via OpenRouter
         "openrouter/google/gemini-3-flash-preview": {"input": 0.15, "output": 0.6},
         "openrouter/google/gemini-2.5-pro-preview-06-05": {"input": 1.25, "output": 10.0},
-        # DeepSeek via Bifrost
+        # DeepSeek via OpenRouter
         "openrouter/deepseek/deepseek-chat": {"input": 0.14, "output": 0.28},
-        # Direct OpenRouter format (without openrouter/ prefix) — fallback
+        # Direct provider format
         "anthropic/claude-sonnet-4.5": {"input": 3.0, "output": 15.0},
         "anthropic/claude-haiku-4.5": {"input": 0.8, "output": 4.0},
         "google/gemini-3-flash-preview": {"input": 0.15, "output": 0.6},

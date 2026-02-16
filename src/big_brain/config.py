@@ -44,15 +44,6 @@ class ModelConfig(BaseModel):
         ),
         description="Large context model for big files",
     )
-    base_url: str = Field(
-        default_factory=lambda: os.getenv(
-            "BIFROST_URL",
-            os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-        ),
-    )
-    api_key: str = Field(
-        default_factory=lambda: os.getenv("OPENROUTER_API_KEY", ""),
-    )
 
 
 class WorkerConfig(BaseModel):
@@ -77,6 +68,14 @@ class WorkerConfig(BaseModel):
     max_iteration: int = Field(
         default_factory=lambda: int(os.getenv("WORKER_MAX_ITERATION", "3")),
         description="Max iterations per worker run",
+    )
+    recursion_limit: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_RECURSION_LIMIT", "15")),
+        description="Agent recursion limit",
+    )
+    file_read_max_chars: int = Field(
+        default_factory=lambda: int(os.getenv("WORKER_FILE_READ_MAX_CHARS", "8000")),
+        description="Max characters to read from a file",
     )
 
 
@@ -151,6 +150,69 @@ class SuggestionConfig(BaseModel):
     )
 
 
+class ContextOptimizationConfig(BaseModel):
+    """Context optimization settings."""
+
+    # RAG
+    rag_limit: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_RAG_LIMIT", "10")),
+        description="Max RAG results to include",
+    )
+    rag_truncate_chars: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_RAG_TRUNCATE_CHARS", "500")),
+        description="Truncate RAG results to this many chars",
+    )
+    rag_cache_ttl: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_RAG_CACHE_TTL", "3600")),
+        description="RAG cache TTL in seconds",
+    )
+
+    # Worker Context
+    worker_max_tokens: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_WORKER_MAX_TOKENS", "4000")),
+        description="Max tokens for worker context",
+    )
+    worker_cache_ttl: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_WORKER_CACHE_TTL", "1800")),
+        description="Worker context cache TTL in seconds",
+    )
+
+    # MCP
+    mcp_timeout: float = Field(
+        default_factory=lambda: float(os.getenv("CONTEXT_MCP_TIMEOUT", "30.0")),
+        description="MCP request timeout in seconds",
+    )
+    mcp_max_retries: int = Field(
+        default_factory=lambda: int(os.getenv("CONTEXT_MCP_MAX_RETRIES", "3")),
+        description="Max MCP request retries",
+    )
+    mcp_cache_enabled: bool = Field(
+        default_factory=lambda: os.getenv("CONTEXT_MCP_CACHE_ENABLED", "true").lower() == "true",
+        description="Enable MCP result caching",
+    )
+
+
+class CacheConfig(BaseModel):
+    """LiteLLM semantic cache settings (Qdrant backend)."""
+
+    enabled: bool = Field(
+        default_factory=lambda: os.getenv("CACHE_ENABLED", "false").lower() == "true",
+        description="Enable LiteLLM semantic cache",
+    )
+    similarity_threshold: float = Field(
+        default_factory=lambda: float(os.getenv("CACHE_SIMILARITY_THRESHOLD", "0.85")),
+        description="Similarity threshold for cache hits (0=none, 1=exact)",
+    )
+    collection_name: str = Field(
+        default_factory=lambda: os.getenv("CACHE_COLLECTION_NAME", "litellm_cache"),
+        description="Qdrant collection name for cache (separate from RAG)",
+    )
+    ttl: int = Field(
+        default_factory=lambda: int(os.getenv("CACHE_TTL", "3600")),
+        description="Cache TTL in seconds",
+    )
+
+
 class ApexConfig(BaseModel):
     """Root configuration for APEX orchestrator."""
 
@@ -161,6 +223,10 @@ class ApexConfig(BaseModel):
     validation: ValidationConfig = Field(default_factory=ValidationConfig)
     decompose: DecomposeConfig = Field(default_factory=DecomposeConfig)
     suggestion: SuggestionConfig = Field(default_factory=SuggestionConfig)
+
+    # Context Optimization
+    context_optimization: ContextOptimizationConfig = Field(default_factory=ContextOptimizationConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
 
     enable_review_mode: bool = Field(
         default_factory=lambda: os.getenv("ENABLE_REVIEW_MODE", "true").lower() == "true",

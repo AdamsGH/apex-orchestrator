@@ -26,12 +26,14 @@ interface AggregatedMetrics {
     tokens: number;
     duration: number;
     model: string;
+    cacheHit: boolean;
   }[];
   workerMetrics: {
     workerId: string;
     cost: number;
     duration: number;
     subtask: string;
+    cacheHit: boolean;
   }[];
   modelBreakdown: {
     model: string;
@@ -70,6 +72,7 @@ export const MetricsPanel: React.FC<MetricsPanelProps> = ({ data }) => {
       const tokens = nodeMetrics.tokens || 0;
       const duration = nodeMetrics.duration || 0;
       const model = nodeMetrics.model || "unknown";
+      const cacheHit = nodeMetrics.cache_hit || false;
 
       totalCost += cost;
       totalTokens += tokens;
@@ -91,6 +94,7 @@ export const MetricsPanel: React.FC<MetricsPanelProps> = ({ data }) => {
           cost,
           duration,
           subtask: node.data?.subtask || "N/A",
+          cacheHit: cacheHit,
         });
       } else if (cost > 0 || tokens > 0 || duration > 0) {
         phaseMetrics.push({
@@ -99,6 +103,7 @@ export const MetricsPanel: React.FC<MetricsPanelProps> = ({ data }) => {
           tokens,
           duration,
           model: model.split("/").pop() || model,
+          cacheHit: cacheHit,
         });
       }
     }
@@ -159,6 +164,14 @@ export const MetricsPanel: React.FC<MetricsPanelProps> = ({ data }) => {
       key: "model",
       render: (model: string) => model && <Tag>{model}</Tag>,
     },
+    {
+      title: "Cache",
+      dataIndex: "cacheHit",
+      key: "cacheHit",
+      width: 80,
+      render: (hit: boolean) =>
+        hit ? <Tag color="green">HIT</Tag> : <Tag color="default">MISS</Tag>,
+    },
   ];
 
   const workerColumns = [
@@ -187,6 +200,14 @@ export const MetricsPanel: React.FC<MetricsPanelProps> = ({ data }) => {
       key: "duration",
       render: (duration: number) => `${duration.toFixed(2)}s`,
       sorter: (a: any, b: any) => a.duration - b.duration,
+    },
+    {
+      title: "Cache",
+      dataIndex: "cacheHit",
+      key: "cacheHit",
+      width: 80,
+      render: (hit: boolean) =>
+        hit ? <Tag color="green">HIT</Tag> : <Tag color="default">MISS</Tag>,
     },
   ];
 

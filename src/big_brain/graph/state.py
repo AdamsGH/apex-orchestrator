@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import operator
 from enum import Enum
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 
 class TaskStatus(str, Enum):
@@ -60,6 +60,7 @@ class PhaseMetrics(TypedDict):
         duration: Phase execution time in seconds
         model: Model used for this phase
         call_count: Number of LLM API calls made
+        cache_hit: Whether this call was served from LiteLLM cache
     """
 
     tokens_used: int
@@ -69,6 +70,7 @@ class PhaseMetrics(TypedDict):
     duration: float
     model: str
     call_count: int
+    cache_hit: bool
 
 
 class WorkerResult(TypedDict):
@@ -86,6 +88,7 @@ class WorkerResult(TypedDict):
         duration: Execution time in seconds
         model: Model used for execution
         call_count: Number of LLM calls made during execution
+        cache_hit: Whether this worker call was served from LiteLLM cache
     """
 
     subtask_id: int
@@ -99,9 +102,98 @@ class WorkerResult(TypedDict):
     duration: float
     model: str
     call_count: int
+    cache_hit: bool
 
 
-class SubTask(TypedDict):
+class MCPModelResult(TypedDict, total=False):
+    """Single MCP model result.
+
+    Attributes:
+        name: Model class name
+        definition: Full model definition (source code)
+        file: File path where model is defined
+        line: Line number where model starts
+    """
+
+    name: str
+    definition: str
+    file: str
+    line: int
+
+
+class MCPSchemaResult(TypedDict, total=False):
+    """Single MCP schema result.
+
+    Attributes:
+        name: Schema class name
+        definition: Full schema definition (source code)
+        file: File path where schema is defined
+    """
+
+    name: str
+    definition: str
+    file: str
+
+
+class MCPEndpointResult(TypedDict, total=False):
+    """Single MCP endpoint result.
+
+    Attributes:
+        path: API endpoint path
+        method: HTTP method
+        code: Endpoint implementation code
+    """
+
+    path: str
+    method: str
+    code: str
+
+
+class MCPTypeResult(TypedDict, total=False):
+    """Single MCP type result.
+
+    Attributes:
+        name: Type/interface name
+        definition: Full type definition (source code)
+    """
+
+    name: str
+    definition: str
+
+
+class MCPResults(TypedDict, total=False):
+    """MCP results from analyze phase.
+
+    Attributes:
+        db_models: Database model definitions
+        pydantic_schemas: Pydantic schema definitions
+        api_endpoints: API endpoint implementations
+        ts_types: TypeScript type definitions
+    """
+
+    db_models: list[MCPModelResult]
+    pydantic_schemas: list[MCPSchemaResult]
+    api_endpoints: list[MCPEndpointResult]
+    ts_types: list[MCPTypeResult]
+
+
+class WorkerContext(TypedDict, total=False):
+    """Rich context for worker execution.
+
+    Attributes:
+        patterns: Project patterns relevant to this subtask
+        definitions: Model/schema/type definitions needed
+        examples: Code examples from RAG filtered by files
+        file_contents: Pre-read target file contents (avoids worker read calls)
+    """
+
+    patterns: str
+    definitions: str
+    examples: str
+    file_contents: str
+
+
+class SubTask(TypedDict, total=False):
     """Definition and status of a single subtask.
 
     Attributes:
@@ -114,6 +206,7 @@ class SubTask(TypedDict):
         status: Current execution status
         result: Execution result if completed, None otherwise
         validation_feedback: Errors from previous validation attempt (for retry)
+        worker_context: Rich context for worker execution (NEW)
     """
 
     id: int
@@ -125,26 +218,31 @@ class SubTask(TypedDict):
     status: SubTaskStatus
     result: WorkerResult | None
     validation_feedback: list[str] | None
+    worker_context: WorkerContext
 
 
-class ContextData(TypedDict):
+class ContextData(TypedDict, total=False):
     """Context gathered from codebase for task execution.
-    
+
     Attributes:
         relevant_code: Mapping of file paths to their content
-        db_models: List of database model names found in codebase
-        pydantic_schemas: List of Pydantic schema names found
+        db_models: List of database model names found in codebase (backward compat)
+        pydantic_schemas: List of Pydantic schema names found (backward compat)
         api_endpoints: List of API endpoint paths found
         react_components: List of React component names found
         raw_search_results: Raw results from RAG vector search
+        mcp_results: Full MCP results with definitions (NEW)
+        project_patterns: Project patterns by category (backend, frontend, etc.) (NEW)
     """
-    
+
     relevant_code: dict[str, str]
     db_models: list[str]
     pydantic_schemas: list[str]
     api_endpoints: list[str]
     react_components: list[str]
-    raw_search_results: list[dict]
+    raw_search_results: list[dict[str, Any]]
+    mcp_results: MCPResults
+    project_patterns: dict[str, str]
 
 
 def _merge_dicts(left: dict, right: dict) -> dict:

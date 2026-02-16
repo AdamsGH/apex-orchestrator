@@ -2,7 +2,7 @@
 
 The task decomposition process involves:
 1. Preparing input prompt with task description and gathered context
-2. Calling an LLM (via ChatOpenAI / Bifrost) to analyze the task and produce structured output
+2. Calling an LLM (via ChatLiteLLM / LiteLLM) to analyze the task and produce structured output
 3. Processing the LLM response to create subtasks with dependencies
 4. Organizing subtasks into execution waves (parallelizable groups)
 5. Converting the structured output into SubTask TypedDicts for workflow execution
@@ -17,7 +17,9 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
+from big_brain.api.routes.cache import record_cache_event
 from big_brain.config import config
+from big_brain.context.worker_context import build_worker_context
 from big_brain.graph.state import OrchestratorState, PhaseMetrics, SubTask, SubTaskStatus, TaskStatus
 from big_brain.utils.llm import UsageTrackingCallback, create_llm, get_model_pricing
 from big_brain.workers.routing import get_orchestrator_model
@@ -99,10 +101,6 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
 
         logger.debug(f"Formatted prompt length: {len(prompt)} characters")
 
-        # Call LLM via ChatOpenAI (routed through Bifrost/OpenRouter)
-        if not config.models.api_key:
-            raise ValueError("OPENROUTER_API_KEY environment variable not set")
-
         model_name = get_orchestrator_model()
         logger.debug("Calling model: %s", model_name)
 
@@ -114,6 +112,13 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             [HumanMessage(content=prompt)],
             config={"callbacks": [usage_tracker]},
         )
+
+        # Detect LiteLLM cache hit
+        resp_meta = getattr(llm_response, "response_metadata", {}) or {}
+        hidden_params = resp_meta.get("_hidden_params", {}) or {}
+        decompose_cache_hit = bool(hidden_params.get("cache_hit"))
+        if decompose_cache_hit:
+            logger.info("Decompose: LiteLLM cache HIT")
 
         # Extract metrics: try callback first, then usage_metadata fallback
         cb_metrics = usage_tracker.get_metrics()
@@ -148,6 +153,14 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             "model_calls": {model_name: 1},
         }
         logger.info(f"Decompose metrics: tokens={total_tokens} [{prompt_tokens}+{completion_tokens}], cost=${cost:.4f}")
+
+        # Record cache event for tracking
+        record_cache_event(
+            hit=decompose_cache_hit,
+            phase="decompose",
+            model=model_name,
+            tokens_saved=metrics["total_tokens"] if decompose_cache_hit else 0,
+        )
 
         raw_content = llm_response.content
 
@@ -201,7 +214,23 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             }
             subtasks.append(subtask)
             logger.debug(f"Created subtask {subtask['id']}: {subtask['description'][:50]}...")
-        
+
+        # Build rich context for each subtask
+        logger.info(f"Building worker context for {len(subtasks)} subtasks")
+        for subtask in subtasks:
+            try:
+                worker_context = build_worker_context(subtask, state["context"])
+                subtask["worker_context"] = worker_context
+                logger.debug(
+                    "Built context for subtask %d: %d chars total",
+                    subtask["id"],
+                    sum(len(v) for v in worker_context.values())
+                )
+            except Exception as e:
+                logger.warning(f"Failed to build context for subtask {subtask['id']}: {e}")
+                # Set empty context as fallback
+                subtask["worker_context"] = {"patterns": "", "definitions": "", "examples": ""}
+
         duration = time.time() - start_time
 
         # Create phase metrics
@@ -213,6 +242,7 @@ async def decompose_node(state: OrchestratorState) -> dict[str, Any]:
             "duration": duration,
             "model": model_name,
             "call_count": metrics["call_count"],
+            "cache_hit": decompose_cache_hit,
         }
 
         message = f"Task decomposed into {len(subtasks)} subtasks across {len(response.waves)} waves (tokens={metrics['total_tokens']}, cost=${metrics['total_cost']:.4f})"

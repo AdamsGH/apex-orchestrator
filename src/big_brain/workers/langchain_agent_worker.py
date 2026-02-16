@@ -13,6 +13,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 
+from big_brain.api.routes.cache import record_cache_event
 from big_brain.config import config
 from big_brain.graph.state import SubTask, WorkerResult
 from big_brain.utils.llm import UsageTrackingCallback, create_llm, get_model_pricing
@@ -122,12 +123,12 @@ def _make_tools(workspace: str) -> list:
             return f"ERROR modifying file {filepath}: {e}"
 
     @tool
-    def file_editor_read(filepath: str, max_chars: int = 20000) -> str:
+    def file_editor_read(filepath: str, max_chars: int = 8000) -> str:
         """Read file content (truncated to max_chars to save tokens).
 
         Args:
             filepath: Path to file (relative to workspace root, e.g. 'src/main.py')
-            max_chars: Maximum characters to return (default 20000, ~5000 tokens)
+            max_chars: Maximum characters to return (default 8000, ~2000 tokens)
 
         Returns:
             File content (possibly truncated) or error message
@@ -250,16 +251,16 @@ _SYSTEM_PROMPT = (
     "- file_editor_create(filepath, content) — create a new file\n"
     "- file_editor_str_replace(filepath, old_str, new_str) — replace text (exact match required)\n"
     "- file_editor_insert_after(filepath, search, insert) — insert text after pattern (more flexible)\n"
-    "- file_editor_read(filepath, max_chars=20000) — read file (truncated for large files)\n"
+    "- file_editor_read(filepath, max_chars=8000) — read file (only if NOT pre-loaded below)\n"
     "- file_editor_delete(filepath) — delete a file\n\n"
     "IMPORTANT RULES:\n"
     "1. You MUST call at least one file editor tool. Text-only responses are FAILURES.\n"
     "2. Use RELATIVE paths (e.g., 'src/main.py'), never absolute paths.\n"
-    "3. BE EFFICIENT: Call multiple tools in ONE turn when possible (e.g., create file + modify imports in same response).\n"
-    "4. Prefer insert_after over str_replace when adding imports/registrations — it's more reliable.\n"
-    "5. Only read files if you NEED their content. Don't re-read after failed edits — check error message.\n"
-    "6. After making changes, respond with a brief summary of what you did.\n"
-    "7. If a tool call fails, check the error message before retrying."
+    "3. File contents are PRE-LOADED in your task prompt. Do NOT re-read files that are already shown.\n"
+    "4. Only use file_editor_read for files NOT listed in FILE CONTENTS section.\n"
+    "5. BE EFFICIENT: Call multiple tools in ONE turn when possible.\n"
+    "6. Prefer insert_after over str_replace when adding imports/registrations.\n"
+    "7. After making changes, respond with a brief summary of what you did."
 )
 
 
@@ -284,6 +285,7 @@ async def run_worker(
     files = subtask["files"]
     read_files = subtask.get("read_files", [])
     validation_feedback = subtask.get("validation_feedback")
+    worker_context = subtask.get("worker_context")
 
     start_time = time.time()
     workspace = workspace_path or config.workspace_root
@@ -310,6 +312,7 @@ async def run_worker(
             files=files,
             read_files=read_files,
             validation_feedback=validation_feedback,
+            worker_context=worker_context,
         )
 
         # Create LLM via shared factory (routes through Bifrost/OpenRouter)
@@ -383,11 +386,30 @@ async def run_worker(
                     )
 
             usage_metrics = usage_tracker.get_metrics()
+
+            # Detect LiteLLM cache hit from agent messages
+            worker_cache_hit = False
+            for msg in messages:
+                if isinstance(msg, AIMessage):
+                    resp_meta = getattr(msg, "response_metadata", {}) or {}
+                    hidden = resp_meta.get("_hidden_params", {}) or {}
+                    if hidden.get("cache_hit"):
+                        worker_cache_hit = True
+                        break
+
             logger.info(
                 "Subtask %d: Agent completed — tool_calls=%d, llm_calls=%d, "
                 "tool_results=%d, total_messages=%d",
                 subtask_id, tool_calls_made, usage_metrics["call_count"],
                 len(tool_results), len(messages),
+            )
+
+            # Record cache event for tracking
+            record_cache_event(
+                hit=worker_cache_hit,
+                phase=f"worker_{subtask_id}",
+                model=model_id,
+                tokens_saved=usage_metrics.get("total_tokens", 0) if worker_cache_hit else 0,
             )
 
         except asyncio.TimeoutError:
@@ -406,6 +428,7 @@ async def run_worker(
                 duration=duration,
                 model=model_id,
                 call_count=0,
+                cache_hit=False,
             )
 
         # Extract metrics and calculate cost
@@ -464,6 +487,7 @@ async def run_worker(
                 duration=duration,
                 model=model_id,
                 call_count=call_count,
+                cache_hit=False,
             )
 
         # Success!
@@ -482,6 +506,7 @@ async def run_worker(
             duration=duration,
             model=model_id,
             call_count=call_count,
+            cache_hit=worker_cache_hit,
         )
 
     except Exception as e:
@@ -502,6 +527,7 @@ async def run_worker(
             duration=duration,
             model="unknown",
             call_count=0,
+            cache_hit=False,
         )
 
 
@@ -510,6 +536,7 @@ def _build_task_prompt(
     files: list[str] | None = None,
     read_files: list[str] | None = None,
     validation_feedback: list[str] | None = None,
+    worker_context: dict[str, str] | None = None,
 ) -> str:
     """Build task prompt for agent."""
     parts = [
@@ -517,6 +544,34 @@ def _build_task_prompt(
         "",
         description,
     ]
+
+    # Pre-loaded file contents (highest priority — eliminates read calls)
+    if worker_context and worker_context.get("file_contents"):
+        parts.append("\n" + "=" * 60)
+        parts.append("FILE CONTENTS (pre-loaded — do NOT re-read these files)")
+        parts.append("=" * 60)
+        parts.append(worker_context["file_contents"])
+
+    # MCP definitions
+    if worker_context and worker_context.get("definitions"):
+        parts.append("\n" + "=" * 60)
+        parts.append("CODE DEFINITIONS")
+        parts.append("=" * 60)
+        parts.append(worker_context["definitions"])
+
+    # Project patterns
+    if worker_context and worker_context.get("patterns"):
+        parts.append("\n" + "=" * 60)
+        parts.append("PROJECT PATTERNS")
+        parts.append("=" * 60)
+        parts.append(worker_context["patterns"])
+
+    # RAG examples (lowest priority in prompt — most likely truncated)
+    if worker_context and worker_context.get("examples"):
+        parts.append("\n" + "=" * 60)
+        parts.append("CODE EXAMPLES")
+        parts.append("=" * 60)
+        parts.append(worker_context["examples"])
 
     if validation_feedback:
         parts.append("\n" + "!" * 60)

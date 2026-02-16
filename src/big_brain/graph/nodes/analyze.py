@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
+from big_brain.config import config as apex_config
 from big_brain.context.config import ContextConfig
 from big_brain.context.engine import ContextEngine
 from big_brain.graph.state import ContextData, OrchestratorState, TaskStatus
@@ -55,7 +57,14 @@ async def analyze_node(state: OrchestratorState) -> dict[str, Any]:
             "pydantic_schemas": context_dict.get("pydantic_schemas", []),
             "api_endpoints": context_dict.get("api_endpoints", []),
             "react_components": context_dict.get("react_components", []),
-            "raw_search_results": []  # Empty to save memory - relevant code extracted below
+            "raw_search_results": [],  # Empty to save memory - relevant code extracted below
+            "mcp_results": {  # NEW: Full MCP results with definitions
+                "db_models": [],
+                "pydantic_schemas": [],
+                "api_endpoints": [],
+                "ts_types": []
+            },
+            "project_patterns": {}  # NEW: Project patterns by category
         }
         
         # Extract relevant code from RAG results (truncated to save memory)
@@ -74,16 +83,54 @@ async def analyze_node(state: OrchestratorState) -> dict[str, Any]:
         
         # Add DB model if found
         if context_dict.get("db_model"):
+            # Keep old format for backward compatibility
             context_data["db_models"].append(context_dict["db_model"].get("name", ""))
-        
+            # Save full MCP result
+            context_data["mcp_results"]["db_models"].append({
+                "name": context_dict["db_model"].get("name", ""),
+                "definition": context_dict["db_model"].get("text", ""),
+                "file": context_dict["db_model"].get("file", ""),
+                "line": context_dict["db_model"].get("line", 0)
+            })
+
         # Add Pydantic model if found
         if context_dict.get("pydantic_model"):
+            # Keep old format for backward compatibility
             context_data["pydantic_schemas"].append(context_dict["pydantic_model"].get("name", ""))
-        
+            # Save full MCP result
+            context_data["mcp_results"]["pydantic_schemas"].append({
+                "name": context_dict["pydantic_model"].get("name", ""),
+                "definition": context_dict["pydantic_model"].get("text", ""),
+                "file": context_dict["pydantic_model"].get("file", "")
+            })
+
         # Add TS type if found
         if context_dict.get("ts_type"):
+            # Keep old format for backward compatibility
             context_data["react_components"].append(context_dict["ts_type"].get("name", ""))
-        
+            # Save full MCP result
+            context_data["mcp_results"]["ts_types"].append({
+                "name": context_dict["ts_type"].get("name", ""),
+                "definition": context_dict["ts_type"].get("text", "")
+            })
+
+        # Load project patterns from skills directory
+        try:
+            skills_dir = apex_config.skills_dir
+            if isinstance(skills_dir, Path) and skills_dir.exists():
+                backend_skill = skills_dir / "backend.md"
+                frontend_skill = skills_dir / "frontend.md"
+
+                if backend_skill.exists():
+                    context_data["project_patterns"]["backend"] = backend_skill.read_text()
+
+                if frontend_skill.exists():
+                    context_data["project_patterns"]["frontend"] = frontend_skill.read_text()
+
+                logger.info(f"Loaded project patterns: {len(context_data['project_patterns'])} files")
+        except Exception as e:
+            logger.warning(f"Failed to load project patterns: {e}")
+
         # Close engine
         await engine.close()
         

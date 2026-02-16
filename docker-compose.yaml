@@ -9,7 +9,7 @@
 # - 7351 → MCP Server (3000)
 # - 7352 → Orchestrator API (8585)
 # - 7353 → Orchestrator UI (5174)
-# - 7354 → Bifrost LLM Gateway (8080)
+# - 7354 → (removed, was Bifrost)
 
 services:
   qdrant:
@@ -64,24 +64,6 @@ services:
     networks:
       - orchestrator
 
-  bifrost:
-    image: maximhq/bifrost:latest
-    container_name: orchestrator-bifrost
-    ports:
-      - "${APEX_PORT_BIFROST:-7354}:8080"
-    volumes:
-      - ./config/bifrost-config.json:/app/data/config.json:ro
-    environment:
-      - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
-    healthcheck:
-      test: ["CMD", "busybox", "wget", "-q", "-O-", "http://localhost:8080/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 45s
-    networks:
-      - orchestrator
-
   orchestrator:
     build:
       context: .
@@ -104,11 +86,8 @@ services:
         condition: service_healthy
       mcp-server:
         condition: service_healthy
-      bifrost:
-        condition: service_healthy
     environment:
       - TZ=${TZ:-}
-      - BIFROST_URL=http://bifrost:8080/v1
       - OPENROUTER_API_KEY=${APEX_OPENROUTER_API_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - MCP_SERVER_URL=http://mcp-server:3000
@@ -136,6 +115,13 @@ services:
       - SUGGESTION_TEMPERATURE=${SUGGESTION_TEMPERATURE:-0.3}
       - PROJECT_DOCKER_COMPOSE_PATH=${PROJECT_DOCKER_COMPOSE_PATH:-/workspace/docker/docker-compose.yml}
       - PROJECT_ENV_PATH=${PROJECT_ENV_PATH:-}
+      - CACHE_ENABLED=${CACHE_ENABLED:-true}
+      - CACHE_SIMILARITY_THRESHOLD=${CACHE_SIMILARITY_THRESHOLD:-0.85}
+      - CACHE_COLLECTION_NAME=${CACHE_COLLECTION_NAME:-litellm_cache}
+      - CACHE_TTL=${CACHE_TTL:-3600}
+      - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
+      - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
+      - LANGFUSE_OTEL_HOST=${LANGFUSE_OTEL_HOST:-}
       - PYTHONUNBUFFERED=1
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8585/health"]

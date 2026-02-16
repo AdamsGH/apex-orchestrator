@@ -15,9 +15,18 @@ export const RAGStats: React.FC = () => {
     },
   });
 
+  const { data: cacheData } = useCustom({
+    url: "/api/cache/stats",
+    method: "get",
+    queryOptions: {
+      refetchInterval: 10000,
+    },
+  });
+
   const { mutate: reindex, isLoading: isReindexing } = useCustomMutation();
 
   const stats = data?.data;
+  const cacheStats = cacheData?.data;
 
   const handleReindex = () => {
     reindex(
@@ -157,7 +166,7 @@ export const RAGStats: React.FC = () => {
         loading={isLoading}
       >
         <Row gutter={[16, 16]}>
-          <Col xs={24} sm={6}>
+          <Col xs={24} sm={4}>
             <Statistic
               title="Total Vectors"
               value={totalPoints}
@@ -166,7 +175,7 @@ export const RAGStats: React.FC = () => {
               style={{ textAlign: "center" }}
             />
           </Col>
-          <Col xs={24} sm={6}>
+          <Col xs={24} sm={4}>
             <Statistic
               title="Code (Py + TS)"
               value={codePoints}
@@ -174,7 +183,7 @@ export const RAGStats: React.FC = () => {
               style={{ textAlign: "center" }}
             />
           </Col>
-          <Col xs={24} sm={6}>
+          <Col xs={24} sm={4}>
             <Statistic
               title="Documentation"
               value={docsPoints}
@@ -182,12 +191,22 @@ export const RAGStats: React.FC = () => {
               style={{ textAlign: "center" }}
             />
           </Col>
-          <Col xs={24} sm={6}>
+          <Col xs={24} sm={4}>
             <Statistic
               title="Avg Relevance"
               value={avgRelevanceScore}
               precision={2}
               suffix={<Tag color="green">score</Tag>}
+              style={{ textAlign: "center" }}
+            />
+          </Col>
+          <Col xs={24} sm={4}>
+            <Statistic
+              title="Cache Hit Rate"
+              value={cacheStats?.hit_rate ? (cacheStats.hit_rate * 100) : 0}
+              precision={1}
+              suffix="%"
+              valueStyle={{ color: (cacheStats?.hit_rate || 0) > 0.3 ? "#52c41a" : "#faad14" }}
               style={{ textAlign: "center" }}
             />
           </Col>
@@ -467,6 +486,138 @@ export const RAGStats: React.FC = () => {
                     <strong>Tip:</strong> Use "Reindex" to update vectors after code changes. Indexing runs in
                     background.
                   </div>
+                </div>
+              ),
+            },
+            {
+              key: "cache",
+              label: "LLM Cache",
+              children: (
+                <div>
+                  <Row gutter={[16, 16]} style={{ marginBottom: 24 }}>
+                    <Col xs={24} sm={6}>
+                      <div style={{ background: "#1f1f1f", padding: 16, borderRadius: 4 }}>
+                        <div style={{ fontSize: 12, color: "#999", marginBottom: 4 }}>Status</div>
+                        <Tag color={cacheStats?.enabled ? "green" : "red"}>
+                          {cacheStats?.enabled ? "Enabled" : "Disabled"}
+                        </Tag>
+                      </div>
+                    </Col>
+                    <Col xs={24} sm={6}>
+                      <div style={{ background: "#1f1f1f", padding: 16, borderRadius: 4 }}>
+                        <div style={{ fontSize: 12, color: "#999", marginBottom: 4 }}>Hit Rate</div>
+                        <div style={{ fontSize: 24, color: "#52c41a", fontWeight: "bold" }}>
+                          {((cacheStats?.hit_rate || 0) * 100).toFixed(1)}%
+                        </div>
+                      </div>
+                    </Col>
+                    <Col xs={24} sm={6}>
+                      <div style={{ background: "#1f1f1f", padding: 16, borderRadius: 4 }}>
+                        <div style={{ fontSize: 12, color: "#999", marginBottom: 4 }}>
+                          Hits / Misses
+                        </div>
+                        <div style={{ fontSize: 24, fontWeight: "bold" }}>
+                          <span style={{ color: "#52c41a" }}>{cacheStats?.hits || 0}</span>
+                          {" / "}
+                          <span style={{ color: "#ff4d4f" }}>{cacheStats?.misses || 0}</span>
+                        </div>
+                      </div>
+                    </Col>
+                    <Col xs={24} sm={6}>
+                      <div style={{ background: "#1f1f1f", padding: 16, borderRadius: 4 }}>
+                        <div style={{ fontSize: 12, color: "#999", marginBottom: 4 }}>
+                          Cached Vectors
+                        </div>
+                        <div style={{ fontSize: 24, color: "#1890ff", fontWeight: "bold" }}>
+                          {cacheStats?.total_vectors || 0}
+                        </div>
+                      </div>
+                    </Col>
+                  </Row>
+
+                  <div style={{ background: "#1f1f1f", padding: 16, borderRadius: 4, marginBottom: 16 }}>
+                    <table style={{ width: "100%" }}>
+                      <tbody>
+                        <tr style={{ borderBottom: "1px solid #333" }}>
+                          <td style={{ padding: "8px 0", color: "#999" }}>Similarity Threshold:</td>
+                          <td style={{ padding: "8px 0", textAlign: "right" }}>
+                            {cacheStats?.threshold || 0.85}
+                          </td>
+                        </tr>
+                        <tr style={{ borderBottom: "1px solid #333" }}>
+                          <td style={{ padding: "8px 0", color: "#999" }}>TTL:</td>
+                          <td style={{ padding: "8px 0", textAlign: "right" }}>
+                            {cacheStats?.ttl || 3600}s
+                          </td>
+                        </tr>
+                        <tr style={{ borderBottom: "1px solid #333" }}>
+                          <td style={{ padding: "8px 0", color: "#999" }}>Collection:</td>
+                          <td style={{ padding: "8px 0", textAlign: "right" }}>
+                            <code style={{ fontSize: 11, color: "#aaa" }}>
+                              {cacheStats?.collection_name || "litellm_cache"}
+                            </code>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style={{ padding: "8px 0", color: "#999" }}>Collection Status:</td>
+                          <td style={{ padding: "8px 0", textAlign: "right" }}>
+                            <Tag color={cacheStats?.collection_status === "green" ? "green" : "orange"}>
+                              {cacheStats?.collection_status || "unknown"}
+                            </Tag>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <h4>Recent Cache Hits</h4>
+                  {(cacheStats?.recent_hits || []).length > 0 ? (
+                    <Table
+                      dataSource={(cacheStats?.recent_hits || []).map((h: any, i: number) => ({ ...h, key: i }))}
+                      rowKey="key"
+                      pagination={false}
+                      size="small"
+                      columns={[
+                        {
+                          title: "Phase",
+                          dataIndex: "phase",
+                          width: 120,
+                          render: (phase: string) => <Tag color="green">{phase}</Tag>,
+                        },
+                        {
+                          title: "Model",
+                          dataIndex: "model",
+                          width: 200,
+                          render: (model: string) => (
+                            <span style={{ fontSize: 11, color: "#bfbfbf" }}>
+                              {(model || "").split("/").pop()}
+                            </span>
+                          ),
+                        },
+                        {
+                          title: "Tokens Saved",
+                          dataIndex: "tokens_saved",
+                          width: 120,
+                          render: (tokens: number) => (
+                            <span style={{ color: "#52c41a" }}>
+                              {(tokens || 0).toLocaleString()}
+                            </span>
+                          ),
+                        },
+                        {
+                          title: "Time",
+                          dataIndex: "timestamp",
+                          render: (ts: string) => (
+                            <span style={{ fontSize: 11, color: "#999" }}>
+                              {new Date(ts).toLocaleTimeString()}
+                            </span>
+                          ),
+                        },
+                      ]}
+                    />
+                  ) : (
+                    <div style={{ color: "#666", fontSize: 12 }}>No cache hits recorded yet</div>
+                  )}
                 </div>
               ),
             },
